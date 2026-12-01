@@ -2,7 +2,7 @@
 name = "haloumi-synthesis"
 description = "Synthesis step of the haloumi lowering pipeline."
 categories = {workspace = true}
-version = {workspace = true}
+version = "0.6.1"
 authors = {workspace = true}
 edition = {workspace = true}
 rust-version = {workspace = true}
@@ -13,7 +13,7 @@ keywords = {workspace = true}
 
 [dependencies]
 ff.workspace = true
-haloumi-core = { path = "../core", version = "0.6.0"}
+haloumi-core = { path = "../core", version = "0.6.1"}
 thiserror.workspace = true
 log.workspace = true
 bit-set.workspace = true
@@ -24,7 +24,7 @@ quickcheck = { workspace = true, optional = true }
 quickcheck.workspace = true
 quickcheck_macros.workspace = true
 serde_json.workspace = true
-haloumi-core = { path = "../core", version = "0.6.0", features = ["arbitrary"] }
+haloumi-core = { path = "../core", version = "0.6.1", features = ["arbitrary"] }
 
 [features]
 default = ["serde"]

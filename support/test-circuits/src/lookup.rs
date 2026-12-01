@@ -14,6 +14,7 @@ use std::marker::PhantomData;
 
 use crate::extraction::ExtractableFixture;
 
+pub mod batched;
 pub mod two_by_three;
 pub mod two_by_three_fixed;
 pub mod two_by_three_zerosel;

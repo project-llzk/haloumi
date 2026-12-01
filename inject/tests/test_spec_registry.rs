@@ -58,3 +58,34 @@ fn reports_ambiguous_matching_specs() {
 fn rejects_malformed_toml_specs() {
     assert!(SpecRegistry::load(fixture("specs/registry/malformed")).is_err());
 }
+
+#[test]
+fn selects_midnight_reference_specs() {
+    let dir = fixture("specs/registry/midnight");
+    let registry = SpecRegistry::load(&dir).unwrap();
+    for (version, reference) in [
+        ("0.8.0", "0.8.0"),
+        ("0.8.3", "0.8.0"),
+        ("0.9.0-rc.1", "0.9.0"),
+        ("0.9.0-rc.2", "0.9.0"),
+        ("0.9.0", "0.9.0"),
+    ] {
+        let expected = haloumi_inject::spec::Spec::from_path(
+            dir.join(format!("midnight-proofs-{reference}.toml")),
+        )
+        .unwrap();
+        assert!(
+            matches!(registry.find_matching("midnight-proofs", &version.parse().unwrap()), SpecMatch::One(spec) if spec == &expected),
+            "{version}"
+        );
+    }
+    for version in ["0.9.0-beta.1", "0.9.1"] {
+        assert!(
+            matches!(
+                registry.find_matching("midnight-proofs", &version.parse().unwrap()),
+                SpecMatch::None
+            ),
+            "{version}"
+        );
+    }
+}

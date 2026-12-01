@@ -78,6 +78,23 @@ macro_rules! __impl_gate_info_for_gate {
 #[macro_export]
 macro_rules! __impl_constraint_system_info_for_constraint_system {
     ($($cs:ident)::+, $field:path, $($expr:ident)::+, $instance_col:ty, $advice_col:ty, $fixed_col:ty, $any_col:ty) => {
+        $crate::__impl_constraint_system_info_for_constraint_system!(
+            $($cs)::+, $field, $($expr)::+, $instance_col, $advice_col, $fixed_col, $any_col,
+            fn lookups<'cs>(
+                &'cs self,
+            ) -> Vec<$crate::core::lookups::LookupData<'cs, $($expr)::+<F>>> {
+                self.lookups
+                    .iter()
+                    .map(|l| $crate::core::lookups::LookupData {
+                        name: l.name(),
+                        arguments: &l.input_expressions,
+                        table: &l.table_expressions,
+                    })
+                    .collect()
+            }
+        );
+    };
+    ($($cs:ident)::+, $field:path, $($expr:ident)::+, $instance_col:ty, $advice_col:ty, $fixed_col:ty, $any_col:ty, $($lookup_methods:item)+) => {
         impl<F: $field> $crate::core::info_traits::ConstraintSystemInfo<F> for $($cs)::+<F> {
             type Polynomial = $($expr)::+<F>;
             type InstanceCol = $instance_col;
@@ -92,18 +109,7 @@ macro_rules! __impl_constraint_system_info_for_constraint_system {
                     .collect()
             }
 
-            fn lookups<'cs>(
-                &'cs self,
-            ) -> Vec<$crate::core::lookups::LookupData<'cs, Self::Polynomial>> {
-                self.lookups
-                    .iter()
-                    .map(|l| $crate::core::lookups::LookupData {
-                        name: l.name(),
-                        arguments: &l.input_expressions,
-                        table: &l.table_expressions,
-                    })
-                    .collect()
-            }
+            $($lookup_methods)*
 
             fn constants(&self) -> &[Self::FixedCol] {
                 self.constants().as_slice()

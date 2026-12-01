@@ -10,3 +10,14 @@ pub struct LookupData<'syn, E> {
     /// Expressions representing the columns of the table.
     pub table: &'syn [E],
 }
+
+/// Determines which synthesized rows participate in a lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookupActivation {
+    /// Use the legacy input-expression gating heuristic.
+    Inferred,
+    /// Check every input row.
+    Always,
+    /// Check rows where this selector is enabled.
+    Selector(usize),
+}

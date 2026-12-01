@@ -2,6 +2,7 @@ use std::{collections::HashMap, convert::Infallible};
 
 use ff::Field;
 use haloumi_core::expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo};
+use haloumi_core::lookups::LookupActivation;
 use haloumi_ir::{Slot, meta::HasMeta as _, stmt::IRStmt};
 use haloumi_synthesis::{SynthesizedCircuit, selector::SelectorSet};
 
@@ -40,53 +41,82 @@ where
         .map(|t| -> &dyn LookupTableGenerator<F> { t })
         .collect::<Vec<_>>();
     let mut temps = Temps::new();
-    let ir = lookup_cb.on_lookups(&lookups, &tables, &mut temps)?;
-    // Selectors that multiply every input of each lookup. When one of them is disabled on a
-    // row, all the lookup's inputs are zero there and the lookup is vacuous. Lookups without
-    // such selectors are conservatively treated as active on every row.
     let gating = lookups
         .iter()
-        .map(|lookup| lookup_gating_selectors(lookup.inputs()))
-        .collect::<Vec<_>>();
-    let lookup_is_live = |rr: &RegionRow<'syn, 'ctx, 'syn, F>, gating: &SelectorSet| {
-        gating
-            .iter()
-            .all(|selector| rr.selector_is_enabled(selector))
-    };
-    region_rows
-        .iter()
-        // Skip rows where every lookup is vacuous.
-        .filter(|rr| gating.iter().any(|g| lookup_is_live(rr, g)))
-        .enumerate()
-        .map(|(n, rr)| {
-            let mut region_ir = ir.map_into(&mut |e| {
-                e.map_into(|e| ScopedExpression::from_ref(e.as_ref(), *rr).simplified())
-            });
-            region_ir.meta_mut().at_row(rr.row_number());
-
-            // The IR representing the lookup is generated only once, with a sequence of temps
-            // 0,1,...
-            // When the IR is cloned under the scope of a region row the temporaries
-            // have the same ids as the original. This causes collissions between the variable
-            // names of the temporaries across the region rows.
-            //
-            // To avoid this, starting from region row #1, the temporaries are renamed to a fresh
-            // new set. The `rebase_temps` method accepts a closure representing the mapping
-            // between the original name and the new name, which is implemented with a HashMap
-            // that creates a fresh temporary every time a new temporary is encountered. All
-            // temporaries are created from the same `Temps` instance and thus will be unique
-            // across the body of the group.
-            if n > 0 {
-                rebase_temps(&mut region_ir, &mut temps);
-            }
-
-            Ok(prepend_comment(
-                region_ir,
-                || IRStmt::comment(format!("Lookups @ {} @ {}", rr.header(), rr.row_number())),
-                generate_debug_comments,
-            ))
+        .map(|lookup| match lookup.activation() {
+            LookupActivation::Inferred => lookup_gating_selectors(lookup.inputs()),
+            _ => SelectorSet::default(),
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let has_selectors = lookups
+        .iter()
+        .any(|lookup| matches!(lookup.activation(), LookupActivation::Selector(_)));
+    // Without explicit selectors the callback receives the full list once per group.
+    let common_template = if has_selectors {
+        None
+    } else {
+        Some(lookup_cb.on_lookups(&lookups, &tables, &mut temps)?)
+    };
+    let mut templates = HashMap::new();
+    let mut statements = Vec::new();
+    for rr in region_rows {
+        let inferred_live = |idx: usize| gating[idx].iter().all(|id| rr.selector_is_enabled(id));
+        let ir = if let Some(ir) = &common_template {
+            if !(0..lookups.len()).any(inferred_live) {
+                continue;
+            }
+            ir
+        } else {
+            // Callbacks can combine lookups. Cache one template for each enabled set.
+            let active = lookups
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, lookup)| match lookup.activation() {
+                    LookupActivation::Selector(id) if !rr.selector_is_enabled(id) => None,
+                    _ => Some(idx),
+                })
+                .collect::<Vec<_>>();
+            if !active.iter().copied().any(inferred_live) {
+                continue;
+            }
+            match templates.entry(active) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let active_lookups = entry
+                        .key()
+                        .iter()
+                        .map(|&idx| lookups[idx])
+                        .collect::<Vec<_>>();
+                    let active_tables = entry
+                        .key()
+                        .iter()
+                        .map(|&idx| tables[idx])
+                        .collect::<Vec<_>>();
+                    entry.insert(lookup_cb.on_lookups(
+                        &active_lookups,
+                        &active_tables,
+                        &mut temps,
+                    )?)
+                }
+            }
+        };
+        let mut region_ir = ir.map_into(&mut |e| {
+            e.map_into(|e| ScopedExpression::from_ref(e.as_ref(), *rr).simplified())
+        });
+        region_ir.meta_mut().at_row(rr.row_number());
+
+        // Cloned templates must use fresh temporaries on each row.
+        if !statements.is_empty() {
+            rebase_temps(&mut region_ir, &mut temps);
+        }
+
+        statements.push(prepend_comment(
+            region_ir,
+            || IRStmt::comment(format!("Lookups @ {} @ {}", rr.header(), rr.row_number())),
+            generate_debug_comments,
+        ));
+    }
+    Ok(statements)
 }
 
 /// Renames all temporaries in call outputs and [`ExprOrTemp::Temp`] to a fresh new set.

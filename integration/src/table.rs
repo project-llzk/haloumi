@@ -62,6 +62,12 @@ macro_rules! __impl_from_cell_for_asigned_cell {
 #[macro_export]
 macro_rules! __impl_column_support {
     ($column_trait:path, $($column:ident)::+, $any:path, $instance:ty, $advice:ty,$fixed:ty) => {
+        $crate::__impl_column_support!($column_trait, $($column)::+, $any, $instance, $advice, $fixed, Advice(_), Self::Advice(Default::default()), Self::default());
+    };
+    ($column_trait:path, $($column:ident)::+, $any:path, $instance:ty, $advice:ty, $fixed:ty, unit_advice) => {
+        $crate::__impl_column_support!($column_trait, $($column)::+, $any, $instance, $advice, $fixed, Advice, Self::Advice, Self);
+    };
+    ($column_trait:path, $($column:ident)::+, $any:path, $instance:ty, $advice:ty,$fixed:ty, $advice_pattern:pat, $any_advice:expr, $typed_advice:expr) => {
         impl<F: $column_trait + Into<T>, T: $crate::core::table::ColumnType> From<$($column)::+<F>>
             for $crate::core::table::Column<T>
         {
@@ -109,7 +115,7 @@ macro_rules! __impl_column_support {
             fn from(value: $any) -> Self {
                 use $any::*;
                 match value {
-                    Advice(_) => Self::Advice,
+                    $advice_pattern => Self::Advice,
                     Fixed => Self::Fixed,
                     Instance => Self::Instance,
                 }
@@ -120,7 +126,7 @@ macro_rules! __impl_column_support {
             fn from(value: $crate::core::table::Any) -> Self {
                 use $crate::core::table::Any::*;
                 match value {
-                    Advice => Self::Advice(Default::default()),
+                    Advice => $any_advice,
                     Fixed => Self::Fixed,
                     Instance => Self::Instance,
                 }
@@ -159,7 +165,7 @@ macro_rules! __impl_column_support {
 
         impl From<$crate::core::query::Advice> for $advice {
             fn from(_: $crate::core::query::Advice) -> Self {
-                Default::default()
+                $typed_advice
             }
         }
 
@@ -171,7 +177,7 @@ macro_rules! __impl_column_support {
 
         impl From<$crate::core::query::Advice> for $any {
             fn from(_: $crate::core::query::Advice) -> Self {
-                Self::Advice(Default::default())
+                $any_advice
             }
         }
 

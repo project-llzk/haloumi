@@ -4,6 +4,12 @@
 #[macro_export]
 macro_rules! __impl_expression_support {
     ($($expr:ident)::+, $field:path, $selector:ty, $fixed_query:ty, $advice_query:ty, $instance_query:ty, $challenge:ty) => {
+        $crate::__impl_expression_support!(@impl $($expr)::+, $field, $selector, $fixed_query, $advice_query, $instance_query, $challenge, evaluator, [ &|c| evaluator.challenge(&c), ], challenge, Self::Challenge(challenge));
+    };
+    ($($expr:ident)::+, $field:path, $selector:ty, $fixed_query:ty, $advice_query:ty, $instance_query:ty) => {
+        $crate::__impl_expression_support!(@impl $($expr)::+, $field, $selector, $fixed_query, $advice_query, $instance_query, ::core::convert::Infallible, evaluator, [], challenge, match challenge {});
+    };
+    (@impl $($expr:ident)::+, $field:path, $selector:ty, $fixed_query:ty, $advice_query:ty, $instance_query:ty, $challenge:ty, $eval:ident, [$($challenge_arg:tt)*], $arg:ident, $build:expr) => {
         impl<F: $field> $crate::core::expressions::ExpressionTypes for $($expr)::+<F> {
             type Selector = $selector;
             type FixedQuery = $fixed_query;
@@ -31,19 +37,19 @@ macro_rules! __impl_expression_support {
         impl<F: $field> $crate::core::expressions::EvaluableExpr<F> for $($expr)::+<F> {
             fn evaluate<E: $crate::core::expressions::EvalExpression<F, Self>>(
                 &self,
-                evaluator: &E,
+                $eval: &E,
             ) -> E::Output {
                 self.evaluate(
-                    &|f| evaluator.constant(&f),
-                    &|s| evaluator.selector(&s),
-                    &|fq| evaluator.fixed(&fq),
-                    &|aq| evaluator.advice(&aq),
-                    &|iq| evaluator.instance(&iq),
-                    &|c| evaluator.challenge(&c),
-                    &|e| evaluator.negated(e),
-                    &|lhs, rhs| evaluator.sum(lhs, rhs),
-                    &|lhs, rhs| evaluator.product(lhs, rhs),
-                    &|lhs, rhs| evaluator.scaled(lhs, &rhs),
+                    &|f| $eval.constant(&f),
+                    &|s| $eval.selector(&s),
+                    &|fq| $eval.fixed(&fq),
+                    &|aq| $eval.advice(&aq),
+                    &|iq| $eval.instance(&iq),
+                    $($challenge_arg)*
+                    &|e| $eval.negated(e),
+                    &|lhs, rhs| $eval.sum(lhs, rhs),
+                    &|lhs, rhs| $eval.product(lhs, rhs),
+                    &|lhs, rhs| $eval.scaled(lhs, &rhs),
                 )
             }
         }
@@ -72,9 +78,9 @@ macro_rules! __impl_expression_support {
             }
 
             fn challenge(
-                challenge: <Self as $crate::core::expressions::ExpressionTypes>::Challenge,
+                $arg: <Self as $crate::core::expressions::ExpressionTypes>::Challenge,
             ) -> Self {
-                Self::Challenge(challenge)
+                $build
             }
 
             fn negated(expr: Self) -> Self {

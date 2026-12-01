@@ -87,6 +87,10 @@ impl<F: Field> Synthesizer<F> {
     where
         CS: ConstraintSystemInfo<F> + 'static,
     {
+        // A table loaded last has no subsequent region to finalize it.
+        self.groups
+            .regions_mut()
+            .move_latest_to_tables(&mut self.tables);
         add_fixed_to_const_constraints(&mut self.eq_constraints, &self.fixed);
 
         Ok(SynthesizedCircuit {

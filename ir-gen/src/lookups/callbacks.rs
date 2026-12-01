@@ -35,7 +35,8 @@ pub type LookupStmt<'syn, E> = IRStmt<ExprOrTemp<Cow<'syn, E>>>;
 
 /// Callback trait for defering to the client how to handle the logic of a lookup.
 pub trait LookupCallbacks<F: Field, E> {
-    /// Called on the list of lookups the circuit defines.
+    /// Called with the logical lookups enabled together and their corresponding tables.
+    /// A template can be reused across rows with the same enabled lookups.
     ///
     /// While generating IR in a circuit with multiple lookups it could be the case that two
     /// lookups are related. For example, the circuit could call the same lookup in the same row

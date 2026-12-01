@@ -1,7 +1,7 @@
 [package]
 name = "haloumi-core"
 description = "Core types and traits of the Halo2 frontend for LLZK"
-version = {workspace = true}
+version = "0.6.1"
 authors = {workspace = true}
 edition = {workspace = true}
 rust-version = {workspace = true}

@@ -1,5 +1,5 @@
 [targets]
-midnight-proofs = ">= 0.8.0"
+midnight-proofs = "0.8"
 
 [dependencies]
 haloumi-integration = { version = "0.6.0", features = ["derive"] }

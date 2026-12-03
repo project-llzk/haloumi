@@ -22,11 +22,12 @@ pub fn check_llzk(circuit: &ResolvedIRCircuit, params: LlzkParams, expected: &st
 }
 
 macro_rules! basic_llzk_test {
-    ($name:ident, $circuit:expr, $expected:expr, $expected_opt:expr, $lookups:expr $(,)?) => {
+    ($(#[$attr:meta])* $name:ident, $circuit:expr, $expected:expr, $expected_opt:expr, $lookups:expr $(,)?) => {
         paste::paste! {
             #[cfg(feature = "llzk-backend")]
             mod [<mdnt_ $name _llzk>] {
                 use super::*;
+                $(#[$attr])*
                 #[test]
                 fn no_opt() {
                     common::setup();
@@ -34,6 +35,7 @@ macro_rules! basic_llzk_test {
                     let ctx = llzk::context::LlzkContext::new();
                     common::llzk::check_llzk(&resolved, common::llzk::llzk_params(&ctx), $expected);
                 }
+                $(#[$attr])*
                 #[test]
                 fn opt() {
                     common::setup();

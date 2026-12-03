@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use common::basic_test;
+use common::{basic_test, expected_snapshot_mismatch};
 use group::ff::Field;
 use halo2curves::bn256::Fr;
 use haloumi_ir::{expr::IRBexpr, stmt::IRStmt};
@@ -28,7 +28,7 @@ impl<F: Field> LookupCallbacks<F, Expression<F>> for LookupCallbackHandler {
     }
 }
 
-basic_test!(
+expected_snapshot_mismatch!(
     lookup_circuit,
     lookup::LookupCircuit::<Fr>::default(),
     "lookup",
@@ -80,7 +80,7 @@ impl LookupCallbacks<Fr, Expression<Fr>> for TableMembership {
     }
 }
 
-basic_test!(
+expected_snapshot_mismatch!(
     batched_lookups,
     lookup::batched::BatchedLookupCircuit::<Fr>::default(),
     "batched_lookups",

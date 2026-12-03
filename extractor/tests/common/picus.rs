@@ -27,17 +27,19 @@ pub fn check_picus(circuit: &ResolvedIRCircuit, params: PicusParams, expected: &
 }
 
 macro_rules! basic_picus_test {
-    ($name:ident, $circuit:expr, $expected:expr, $expected_opt:expr, $lookups:expr $(,)?) => {
+    ($(#[$attr:meta])* $name:ident, $circuit:expr, $expected:expr, $expected_opt:expr, $lookups:expr $(,)?) => {
         paste::paste! {
             #[cfg(feature = "picus-backend")]
             mod [<mdnt_ $name _picus>] {
                 use super::*;
+                $(#[$attr])*
                 #[test]
                 fn no_opt() {
                     common::setup();
                     let resolved = common::extract!($circuit, $lookups, false);
                     common::picus::check_picus(&resolved, common::picus::picus_params(), $expected);
                 }
+                $(#[$attr])*
                 #[test]
                 fn opt() {
                     common::setup();

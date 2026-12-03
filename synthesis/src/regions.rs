@@ -1,11 +1,12 @@
 //! Types related to regions.
 
+use crate::selector::SelectorSet;
 use data::RegionDataImpl;
 use haloumi_core::{
     query::Fixed,
     table::{Column, RegionIndex, RegionStart},
 };
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) mod data;
 mod fixed;
@@ -36,6 +37,14 @@ pub struct Regions {
 }
 
 impl Regions {
+    pub(super) fn apply_selectors(&mut self, by_row: &BTreeMap<usize, SelectorSet>) {
+        for region in &mut self.regions {
+            for (&row, selectors) in by_row.range(region.rows()) {
+                region.enabled_selectors.insert(row, selectors.clone());
+            }
+        }
+    }
+
     /// Adds a new region.
     pub(crate) fn push<NR, N>(
         &mut self,

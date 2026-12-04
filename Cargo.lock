@@ -1117,6 +1117,7 @@ dependencies = [
  "halo2curves 0.7.0",
  "haloumi-core",
  "haloumi-ir",
+ "haloumi-mock-halo2",
  "haloumi-synthesis",
  "log",
  "quickcheck",

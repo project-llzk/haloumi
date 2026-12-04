@@ -22,6 +22,7 @@ use quickcheck::Arbitrary;
 /// Uniquely identifies groups that represent the same semantics.
 pub type GroupKey = u64;
 
+mod advice;
 pub mod callsite;
 
 /// A structure-aware visitor for a group's executable contents.

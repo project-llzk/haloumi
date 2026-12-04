@@ -181,7 +181,11 @@ pub mod groups {
         let eqv_class_ids: Vec<_> = (0..groups_ir.len())
             .map(|_| eqv_class.add_singleton())
             .collect();
-        for groups in groups_by_key.values() {
+        for groups in groups_by_key.values().filter(|groups| groups.len() > 1) {
+            let aliases: HashMap<_, _> = groups
+                .iter()
+                .map(|&id| (id, groups_ir[id].advice_alias_pattern()))
+                .collect();
             // Find the equivalence classes.
             for (i, j) in product(groups.as_slice(), groups.as_slice()) {
                 if *i == *j {
@@ -189,7 +193,7 @@ pub mod groups {
                 }
                 let lhs = &groups_ir[*i];
                 let rhs = &groups_ir[*j];
-                if SymbolicEqv::equivalent(lhs, rhs) {
+                if aliases[i] == aliases[j] && SymbolicEqv::equivalent(lhs, rhs) {
                     eqv_class.join(eqv_class_ids[*i], eqv_class_ids[*j]);
                 }
             }
@@ -230,6 +234,48 @@ pub mod groups {
                 callsite.set_callee_id(*id);
                 callsite.set_name(name.clone());
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use haloumi_ir::{Slot, stmt::IRStmt};
+
+        /// A requires its two inputs to agree because both gates constrain the same advice cell.
+        /// B accepts unequal inputs because its gates constrain cells in different regions.
+        #[test]
+        fn dedup_preserves_advice_cell_aliasing_across_gates() {
+            let key = Some(42);
+            let group = |id, name: &str, first: Slot, second: Slot| {
+                IRGroup::new(name.to_owned(), id)
+                    .with_key(key)
+                    .with_input_count(2)
+                    .with_gates([
+                        IRStmt::eq(IRAexpr::slot(first), IRAexpr::slot(Slot::Arg(0.into()))),
+                        IRStmt::eq(IRAexpr::slot(second), IRAexpr::slot(Slot::Arg(1.into()))),
+                    ])
+            };
+
+            // Each referenced cell is at offset zero in column zero of its region.
+            let shared = Slot::advice_rel(0, 1, 0);
+            let a = group(0, "A", shared, shared);
+            let b = group(1, "B", Slot::advice_rel(0, 4, 0), Slot::advice_rel(0, 6, 0));
+
+            let relocated = Slot::advice_rel(0, 9, 0);
+            let c = group(2, "C", relocated, relocated);
+
+            let (_, callees) = select_leaders(&[a, b, c]);
+            let [
+                Some((a_leader, _)),
+                Some((b_leader, _)),
+                Some((c_leader, _)),
+            ] = callees.as_slice()
+            else {
+                panic!("expected a callee for each sibling");
+            };
+            assert_ne!(a_leader, b_leader, "A and B accept different inputs");
+            assert_eq!(a_leader, c_leader, "C is A at a different row");
         }
     }
 

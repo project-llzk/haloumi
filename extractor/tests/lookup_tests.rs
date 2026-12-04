@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use common::{basic_test, expected_snapshot_mismatch};
+use common::basic_test;
 use group::ff::Field;
 use halo2curves::bn256::Fr;
 use haloumi_ir::{expr::IRBexpr, stmt::IRStmt};
@@ -28,27 +28,29 @@ impl<F: Field> LookupCallbacks<F, Expression<F>> for LookupCallbackHandler {
     }
 }
 
-expected_snapshot_mismatch!(
-    lookup_circuit,
-    lookup::LookupCircuit::<Fr>::default(),
-    "lookup",
-    "lookup_opt",
-    Some(&LookupCallbackHandler)
-);
-basic_test!(
-    lookup_2x3_circuit,
-    lookup::two_by_three::Lookup2x3Circuit::<Fr>::default(),
-    "lookup_2x3",
-    "lookup_2x3_opt",
-    Some(&LookupCallbackHandler)
-);
-basic_test!(
-    lookup_2x3_fixed_circuit,
-    lookup::two_by_three_fixed::Lookup2x3Circuit::<Fr>::default(),
-    "lookup_2x3",
-    "lookup_2x3_opt",
-    Some(&LookupCallbackHandler)
-);
+#[test]
+fn conventional_lookup_rejects_missing_constant_tuple() {
+    let cfg = haloumi_extractor::extractor::ExtractorCfg::default();
+    let extractor = haloumi_extractor::extractor::Extractor::new(&cfg);
+    macro_rules! rejects_zero {
+        ($circuit:expr) => {{
+            let circuit = extractor.make_circuit($circuit);
+            let error = extractor
+                .extract_circuit(circuit, Some(&LookupCallbackHandler))
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("invalid constant Lookup 0 'lookup test'"),
+                "{error}"
+            );
+        }};
+    }
+    rejects_zero!(lookup::LookupCircuit::<Fr>::default());
+    rejects_zero!(lookup::two_by_three::Lookup2x3Circuit::<Fr>::default());
+    rejects_zero!(lookup::two_by_three_fixed::Lookup2x3Circuit::<Fr>::default());
+}
+
 basic_test!(
     lookup_2x3_zerosel_circuit,
     lookup::two_by_three_zerosel::Lookup2x3ZeroSelCircuit::<Fr>::default(),
@@ -80,7 +82,7 @@ impl LookupCallbacks<Fr, Expression<Fr>> for TableMembership {
     }
 }
 
-expected_snapshot_mismatch!(
+basic_test!(
     batched_lookups,
     lookup::batched::BatchedLookupCircuit::<Fr>::default(),
     "batched_lookups",

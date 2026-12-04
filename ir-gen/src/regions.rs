@@ -1,4 +1,4 @@
-use std::{collections::HashMap, num::TryFromIntError};
+use std::collections::HashMap;
 
 use ff::Field;
 use haloumi_core::table::RegionIndex;
@@ -6,14 +6,16 @@ use haloumi_synthesis::{SynthesizedCircuit, regions::RegionData};
 
 use crate::resolvers::ResolutionError;
 
-pub mod region_row;
 pub mod row;
 
 #[derive(Debug, thiserror::Error)]
-enum RegionResolutionError {
-    #[error("region does not have a size")]
-    SizelessRegion,
-
+pub(crate) enum RegionResolutionError {
+    #[error("inaccessible {column:?} at row {row} in group {group}")]
+    Inaccessible {
+        column: haloumi_core::table::Column<haloumi_core::table::Any>,
+        row: usize,
+        group: usize,
+    },
     #[error(
         "failed to resolve {type_name} cell ({col}, {rot}): fallback value was required but was not present"
     )]
@@ -23,11 +25,8 @@ enum RegionResolutionError {
         rot: usize,
     },
 
-    #[error("row underflow")]
-    RowUnderflow,
-
-    #[error(transparent)]
-    IntError(#[from] TryFromIntError),
+    #[error("rotation {rotation} at row {row} requires the circuit domain size (k)")]
+    UnknownRotation { row: usize, rotation: i32 },
 }
 
 impl From<RegionResolutionError> for ResolutionError {

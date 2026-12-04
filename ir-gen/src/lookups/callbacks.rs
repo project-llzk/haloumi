@@ -35,6 +35,22 @@ pub type LookupStmt<'syn, E> = IRStmt<ExprOrTemp<Cow<'syn, E>>>;
 
 /// Callback trait for defering to the client how to handle the logic of a lookup.
 pub trait LookupCallbacks<F: Field, E> {
+    /// Additional expressions referenced by this tuple's abstraction, relative to its anchor row.
+    fn additional_dependencies(&self, _lookup: &Lookup<E>) -> Vec<E> {
+        Vec::new()
+    }
+
+    /// Decide membership from the tuple and the folded values of `additional_dependencies`,
+    /// in declaration order. Returning `None` defers to the concrete table.
+    fn constant_membership(
+        &self,
+        _lookup: &Lookup<E>,
+        _tuple: &[F],
+        _additional_values: &[F],
+    ) -> Result<Option<bool>, LookupError> {
+        Ok(None)
+    }
+
     /// Called with the logical lookups enabled together and their corresponding tables.
     /// A template can be reused across rows with the same enabled lookups.
     ///

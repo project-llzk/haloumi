@@ -50,10 +50,6 @@ impl IRCtx {
     pub fn instance_io_of_group(&self, idx: usize) -> &InstanceIO {
         self.groups_io.instance_io(idx)
     }
-
-    pub(crate) fn advice_cells(&self) -> &HashMap<RegionIndex, AdviceCells> {
-        &self.advice_cells
-    }
 }
 
 #[cfg(any(test, feature = "arbitrary"))]
@@ -98,7 +94,7 @@ impl AdviceCells {
             columns: region
                 .columns()
                 .iter()
-                .filter(|c| matches!(c.column_type(), Any::Advice))
+                .filter(|c| c.is_advice())
                 .copied()
                 .collect(),
             rows: region.rows(),
@@ -106,18 +102,6 @@ impl AdviceCells {
         };
         log::debug!("{region:?} Produced the following {cells:?}");
         cells
-    }
-
-    /// Returns true if the region contains the given advice cell.
-    pub fn contains_advice_cell(&self, col: usize, row: usize) -> bool {
-        let in_col_set = self.columns.iter().any(|c| c.index() == col);
-        let in_row_range = self.rows.contains(&row);
-        in_col_set && in_row_range
-    }
-
-    /// Returns the start of the region.
-    pub fn start(&self) -> Option<usize> {
-        self.start
     }
 }
 

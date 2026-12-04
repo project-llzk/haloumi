@@ -47,7 +47,8 @@ pub type MatchAndRewriteResult<'syn, E> = Result<Option<RewriteOutput<'syn, E>>,
 
 /// Implementations of this trait can selectively rewrite a gate when lowering the circuit.
 ///
-/// The rewrites performed by these patterns should be semantics preserving.
+/// A rewrite must cover the selected polynomial instances and preserve their semantics.
+/// Expressions in the result are relative to the accompanying absolute anchor row.
 pub trait GateRewritePattern<F, E> {
     /// Checks if the gate matches the pattern.
     ///
@@ -117,9 +118,9 @@ impl<F, E> GateRewritePattern<F, E> for RewritePatternSet<'_, F, E> {
         E: Clone,
     {
         log::debug!(
-            "Starting match for gate '{}' on region '{}'",
+            "Starting match for gate '{}' in group '{}'",
             gate.gate_name(),
-            gate.region_name()
+            gate.group_name()
         );
 
         for pattern in self.user_patterns.iter() {

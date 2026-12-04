@@ -114,6 +114,7 @@ where
 
     log::debug!("Generating IR of region groups");
 
+    let selected = groups::placement::distribute(syn, ctx.lookup_cb()).map_err(Error::new)?;
     let groups_ir = ctx
         .groups()
         .iter()
@@ -123,6 +124,8 @@ where
                 g,
                 id,
                 &ctx,
+                &selected[id],
+                syn.minimum_domain_size(),
                 ir_ctx.advice_io_of_group(id),
                 ir_ctx.instance_io_of_group(id),
             )

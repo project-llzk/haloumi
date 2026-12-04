@@ -382,6 +382,13 @@ pub struct Challenge {
     phase: u8,
 }
 
+impl Challenge {
+    /// Construct a challenge at the specified index and phase.
+    pub fn new(index: usize, phase: u8) -> Self {
+        Self { index, phase }
+    }
+}
+
 impl ChallengeInfo for Challenge {
     fn index(&self) -> usize {
         self.index

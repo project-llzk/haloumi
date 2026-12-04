@@ -80,6 +80,11 @@ impl Meta {
         });
     }
 
+    /// Sets the location for a gate instantiated in the enclosing group.
+    pub fn at_group_gate(&mut self, name: impl ToString) {
+        self.edit_meta(|meta| meta.location = Location::GroupGate(name.to_string()));
+    }
+
     /// Sets the location at a copy constraint.
     pub fn at_copy_constraint(&mut self, constraint: CopyConstraint) {
         self.edit_meta(|meta| meta.location = Location::CopyConstraint(constraint))
@@ -176,6 +181,7 @@ impl std::fmt::Display for Meta {
         }
         match &meta.location {
             Location::Unknown => write!(f, "unknown"),
+            Location::GroupGate(name) => write!(f, "gate '{name}'"),
             Location::Gate {
                 name,
                 region_name,
@@ -242,6 +248,7 @@ enum Location {
         region: RegionIndex,
         index: Option<usize>,
     },
+    GroupGate(String),
 }
 
 #[derive(Debug, Default, Hash, PartialEq, Eq, Clone)]

@@ -5,7 +5,7 @@ use ff::Field;
 use crate::{
     auto_conf::AutoConfigure,
     expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo},
-    lookups::LookupData,
+    lookups::{LookupActivation, LookupData},
     query::QueryKind,
     table::{Cell, Rotation},
 };
@@ -43,6 +43,14 @@ pub trait ConstraintSystemInfo<F: Field> {
 
     /// Returns a list with data about the lookups defined in the system.
     fn lookups(&self) -> Vec<LookupData<'_, Self::Polynomial>>;
+
+    /// Each logical lookup and its row activation rule.
+    fn lookups_with_activation(&self) -> Vec<(LookupData<'_, Self::Polynomial>, LookupActivation)> {
+        self.lookups()
+            .into_iter()
+            .map(|lookup| (lookup, LookupActivation::Inferred))
+            .collect()
+    }
 
     /// Creates a new instance column.
     fn instance_col(&mut self) -> Self::InstanceCol
@@ -141,6 +149,16 @@ pub trait ChallengeInfo {
 
     /// Returns the phase number of the challenge.
     fn phase(&self) -> u8;
+}
+
+impl ChallengeInfo for std::convert::Infallible {
+    fn index(&self) -> usize {
+        match *self {}
+    }
+
+    fn phase(&self) -> u8 {
+        match *self {}
+    }
 }
 
 /// Trait for retrieving information about group annotations.

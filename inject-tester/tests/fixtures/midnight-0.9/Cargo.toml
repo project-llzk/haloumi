@@ -1,0 +1,16 @@
+[package]
+name = "midnight-lookup-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[test]]
+name = "lookups"
+path = "lookups.rs"
+
+[dependencies]
+haloumi-integration = { path = "../../../../integration" }
+midnight-proofs = ">=0.9.0-rc.1, <=0.9.0"
+midnight-curves = "0.4.0-rc.1"

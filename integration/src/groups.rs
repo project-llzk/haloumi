@@ -5,7 +5,7 @@
 /// This macro needs to be injected in the target halo2 crate.
 #[macro_export]
 macro_rules! __impl_layouter_for_group_layouter {
-    ($field:path, $($layouter:ident)::+, $error:ty, $($region:ident)::+, $($table:ident)::+, $cell: ty, $instance_col:ty, $challenge:ty, $($value:ident)::+) => {
+    ($field:path, $($layouter:ident)::+, $error:ty, $($region:ident)::+, $($table:ident)::+, $cell:ty, $instance_col:ty $(, $challenge:ty, $($value:ident)::+)?) => {
         impl<'l, F, L> $($layouter)::+<F> for $crate::core::groups::GroupLayouter<'l, F, L>
         where
             F: $field,
@@ -62,9 +62,11 @@ macro_rules! __impl_layouter_for_group_layouter {
                 self.parent.constrain_instance(cell, column, row)
             }
 
-            fn get_challenge(&self, challenge: $challenge) -> $($value)::+<F> {
-                self.parent.get_challenge(challenge)
-            }
+            $(
+                fn get_challenge(&self, challenge: $challenge) -> $($value)::+<F> {
+                    self.parent.get_challenge(challenge)
+                }
+            )?
 
             fn get_root(&mut self) -> &mut Self::Root {
                 self.parent.get_root()

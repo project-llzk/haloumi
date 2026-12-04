@@ -4,6 +4,12 @@
 #[macro_export]
 macro_rules! __impl_layouter_adaptor {
     ($($layouter:ident)::+, $($region_layouter:ident)::+, $($table_layouter:ident)::+, $field:path, $error:ty, $($region:ident)::+, $($table:ident)::+, $($value:ident)::+, $cell:ty, $instance_col:ty, $challenge:ty) => {
+        $crate::__impl_layouter_adaptor!(
+            $($layouter)::+, $($region_layouter)::+, $($table_layouter)::+, $field, $error,
+            $($region)::+, $($table)::+, $cell, $instance_col; $challenge, $($value)::+
+        );
+    };
+    ($($layouter:ident)::+, $($region_layouter:ident)::+, $($table_layouter:ident)::+, $field:path, $error:ty, $($region:ident)::+, $($table:ident)::+, $cell:ty, $instance_col:ty $(; $challenge:ty, $($value:ident)::+)?) => {
         impl<F, L> $($layouter)::+<F> for $crate::core::layouter::LayoutAdaptor<'_, L> where
             F: $field,
             L: $crate::core::layouter::Layouter<F, $error> + $crate::core::groups::RegionsGroupHooks<F, $cell, Error = $error> {
@@ -40,9 +46,14 @@ macro_rules! __impl_layouter_adaptor {
                 self.0.constrain_instance(cell, column, row)
             }
 
-            fn get_challenge(&self, challenge: $challenge) -> $($value)::+<F> {
-                match self.0.get_challenge(challenge) { Some(v) => $($value)::+::known(v), None => $($value)::+::unknown() }
-            }
+            $(
+                fn get_challenge(&self, challenge: $challenge) -> $($value)::+<F> {
+                    match self.0.get_challenge(challenge) {
+                        Some(value) => $($value)::+::known(value),
+                        None => $($value)::+::unknown(),
+                    }
+                }
+            )?
 
             fn get_root(&mut self) -> &mut Self::Root { self }
 

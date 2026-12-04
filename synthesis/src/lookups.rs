@@ -4,6 +4,7 @@ use ff::Field;
 use haloumi_core::{
     expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo},
     info_traits::{ConstraintSystemInfo, QueryInfo as _},
+    lookups::LookupActivation,
 };
 
 use crate::error::Error;
@@ -13,6 +14,7 @@ use crate::error::Error;
 pub struct Lookup<E> {
     name: String,
     idx: usize,
+    activation: LookupActivation,
     inputs: Vec<E>,
     table: Vec<E>,
 }
@@ -24,23 +26,29 @@ impl<E> Lookup<E> {
         CS: ConstraintSystemInfo<F, Polynomial = E>,
         E: EvaluableExpr<F> + Clone + ExpressionInfo + ExprBuilder<F>,
     {
-        cs.lookups()
+        cs.lookups_with_activation()
             .iter()
             .enumerate()
-            .map(|(idx, a)| Self::new(idx, a.name, a.arguments, a.table))
+            .map(|(idx, (a, activation))| Self::new(idx, a.name, *activation, a.arguments, a.table))
             .collect()
     }
 
-    fn new(idx: usize, name: &str, inputs: &[E], table: &[E]) -> Self
+    fn new(idx: usize, name: &str, activation: LookupActivation, inputs: &[E], table: &[E]) -> Self
     where
         E: Clone,
     {
         Self {
             idx,
+            activation,
             name: name.to_string(),
             inputs: inputs.to_vec(),
             table: table.to_vec(),
         }
+    }
+
+    /// Row activation rule for this lookup.
+    pub fn activation(&self) -> LookupActivation {
+        self.activation
     }
 
     /// Name given to the lookup.

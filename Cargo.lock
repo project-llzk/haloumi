@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "haloumi-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "eqv",
  "ff",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "haloumi-integration"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "ff",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "haloumi-ir-gen"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff",
  "halo2curves 0.7.0",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "haloumi-synthesis"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bit-set",
  "ff",

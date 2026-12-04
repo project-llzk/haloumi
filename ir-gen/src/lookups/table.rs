@@ -82,7 +82,7 @@ impl<F: Copy> LookupTableRow<F> {
 
 impl<F> LookupTableRow<F> {
     fn col_to_index(&self, col: usize) -> Option<usize> {
-        self.columns.iter().find(|c| **c == col).copied()
+        self.columns.iter().position(|&column| column == col)
     }
 }
 

@@ -126,7 +126,7 @@ impl Regions {
     }
 
     /// Moves the last commited region to the tables vector.
-    fn move_latest_to_tables(&mut self, tables: &mut Vec<HashSet<Column<Fixed>>>) {
+    pub(crate) fn move_latest_to_tables(&mut self, tables: &mut Vec<HashSet<Column<Fixed>>>) {
         if !self.last_is_table {
             return;
         }

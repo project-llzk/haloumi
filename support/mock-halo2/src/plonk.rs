@@ -12,7 +12,7 @@ use haloumi_core::{
     info_traits::{
         ChallengeInfo, ConstraintSystemInfo, CreateQuery, GateInfo, QueryInfo, SelectorInfo,
     },
-    lookups::LookupData,
+    lookups::{LookupActivation, LookupData},
     query::QueryKind,
     table::{Any, Rotation},
 };
@@ -497,9 +497,44 @@ impl<F: Field> ConstraintSystem<F> {
             .unzip();
         self.lookups.push(Lookup {
             name: name.into(),
+            activation: LookupActivation::Inferred,
             arguments,
             table,
         });
+    }
+
+    /// Records parallel input tuples against a shared table, optionally gated by a selector.
+    pub fn batched_lookup(
+        &mut self,
+        name: &str,
+        selector: Option<Selector>,
+        lookup: impl FnOnce(&mut VirtualCells<F>) -> Vec<(Vec<Expression<F>>, TableColumn)>,
+    ) {
+        let columns = lookup(&mut VirtualCells::new());
+        let count = columns
+            .first()
+            .expect("lookup needs a table column")
+            .0
+            .len();
+        let mut tuples = vec![Vec::with_capacity(columns.len()); count];
+        let mut table = Vec::with_capacity(columns.len());
+        for (inputs, column) in columns {
+            assert_eq!(inputs.len(), count, "inconsistent lookup batch size");
+            for (tuple, input) in tuples.iter_mut().zip(inputs) {
+                tuple.push(input);
+            }
+            table.push(Expression::Fixed(Query::new(column.inner().index(), 0)));
+        }
+        let activation = selector.map_or(LookupActivation::Always, |s| {
+            LookupActivation::Selector(s.id())
+        });
+        self.lookups
+            .extend(tuples.into_iter().map(|arguments| Lookup {
+                name: name.to_owned(),
+                activation,
+                arguments,
+                table: table.clone(),
+            }));
     }
 
     pub fn enable_equality(&mut self, _: impl Into<Column<Any>>) {}
@@ -565,6 +600,12 @@ impl<F: Field> ConstraintSystemInfo<F> for ConstraintSystem<F> {
             })
             .collect()
     }
+    fn lookups_with_activation(&self) -> Vec<(LookupData<'_, Self::Polynomial>, LookupActivation)> {
+        self.lookups()
+            .into_iter()
+            .zip(self.lookups.iter().map(|lookup| lookup.activation))
+            .collect()
+    }
     fn constants(&self) -> &[Self::FixedCol] {
         &self.constants
     }
@@ -612,6 +653,7 @@ impl<F: Field> GateInfo<Expression<F>> for Gate<F> {
 
 #[derive(Clone, Debug)]
 struct Lookup<F: Field> {
+    activation: LookupActivation,
     name: String,
     arguments: Vec<Expression<F>>,
     table: Vec<Expression<F>>,

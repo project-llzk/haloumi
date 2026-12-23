@@ -93,6 +93,9 @@ impl<F: Field> Synthesizer<F> {
             .move_latest_to_tables(&mut self.tables);
         add_fixed_to_const_constraints(&mut self.eq_constraints, &self.fixed);
 
+        let mut groups = self.groups.into_root().flatten();
+        groups.propagate_selectors();
+
         Ok(SynthesizedCircuit {
             id: self.id,
             gates: cs.gates().into_iter().map(Gate::new).collect(),
@@ -100,7 +103,7 @@ impl<F: Field> Synthesizer<F> {
             eq_constraints: self.eq_constraints,
             tables: fill_tables(self.tables, &self.fixed)?,
             fixed: self.fixed,
-            groups: self.groups.into_root().flatten(),
+            groups,
         })
     }
 }

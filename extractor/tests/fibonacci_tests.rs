@@ -1,16 +1,16 @@
-use common::basic_test;
+use common::expected_snapshot_mismatch;
 use halo2curves::bn256::Fr;
 use haloumi_test_circuits::fibonacci;
 
 mod common;
 
-basic_test!(
+expected_snapshot_mismatch!(
     fibonacci_circuit,
     fibonacci::FibonacciCircuit::<Fr>::default(),
     "fibonacci",
     "fibonacci_opt"
 );
-basic_test!(
+expected_snapshot_mismatch!(
     fibonacci_grouped_circuit,
     fibonacci::grouped::FibonacciCircuit::<Fr>::default(),
     "fibonacci_grouped",

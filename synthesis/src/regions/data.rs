@@ -15,9 +15,9 @@ pub struct RegionDataImpl {
     /// The name of the region. Not required to be unique.
     name: String,
     index: Option<RegionIndex>,
-    /// The selectors that have been enabled in this region. All other selectors are by
-    /// construction not enabled.
-    enabled_selectors: HashMap<usize, SelectorSet>,
+    /// Local enables during synthesis; circuit-wide enables within this region's extent
+    /// after finalization. Keys are absolute rows in both cases.
+    pub(super) enabled_selectors: HashMap<usize, SelectorSet>,
     /// The columns involved in this region.
     columns: HashSet<Column<Any>>,
     /// The rows that this region starts and ends on, if known.

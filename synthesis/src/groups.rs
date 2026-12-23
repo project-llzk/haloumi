@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Borrow,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ops::{Deref, DerefMut},
 };
 
@@ -242,6 +242,21 @@ impl DerefMut for Group {
 pub struct Groups(Vec<Group>);
 
 impl Groups {
+    /// Give each region the circuit-wide selector values on the physical rows it covers.
+    pub(crate) fn propagate_selectors(&mut self) {
+        let mut by_row: BTreeMap<usize, crate::selector::SelectorSet> = BTreeMap::new();
+        for group in &self.0 {
+            for region in group.regions() {
+                for (&row, selectors) in region.enabled_selectors() {
+                    by_row.entry(row).or_default().union_with(selectors);
+                }
+            }
+        }
+        for group in &mut self.0 {
+            group.regions.apply_selectors(&by_row);
+        }
+    }
+
     /// Returns a mapping between the region indices and their starting rows.
     pub fn region_starts(&self) -> HashMap<RegionIndex, usize> {
         self.0
@@ -591,5 +606,53 @@ impl GroupBuilder {
 impl Default for GroupBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haloumi_core::{info_traits::SelectorInfo, table::Column};
+
+    struct Selector;
+    impl SelectorInfo for Selector {
+        fn id(&self) -> usize {
+            0
+        }
+    }
+
+    #[test]
+    fn selector_enabled_in_child_is_visible_on_shared_row_in_parent() {
+        let mut builder = GroupBuilder::new();
+        let mut indices = (0..).map(RegionIndex::from);
+        let mut tables = Vec::new();
+
+        let parent = builder.regions_mut();
+        parent.push(|| "fixed", &mut indices, &mut tables, None, Some(0.into()));
+        parent
+            .edit(|r| r.update_extent(Column::new(0, Any::Fixed), 1))
+            .unwrap();
+        parent.commit();
+
+        builder.push("child".into(), 1);
+        let child = builder.regions_mut();
+        child.push(
+            || "selector",
+            &mut indices,
+            &mut tables,
+            None,
+            Some(1.into()),
+        );
+        child.edit(|r| r.enable_selector(&Selector, 1)).unwrap();
+        child.commit();
+        builder.pop();
+
+        let mut groups = builder.into_root().flatten();
+        groups.propagate_selectors();
+
+        let parent = groups.iter().find(|g| g.name() == "Main").unwrap();
+        let region = parent.regions()[0];
+        assert!(region.selectors_enabled_for_row(1).contains(Selector.id()));
+        assert!(region.selectors_enabled_for_row(0).is_empty());
     }
 }

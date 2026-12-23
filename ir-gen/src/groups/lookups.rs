@@ -5,7 +5,7 @@ use super::placement::{Selection, check_rewrite, check_rewrite_slots};
 use ff::Field;
 use haloumi_core::expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo};
 use haloumi_ir::{Slot, meta::HasMeta as _, stmt::IRStmt};
-use haloumi_synthesis::SynthesizedCircuit;
+use haloumi_synthesis::{SynthesizedCircuit, regions::TableData};
 
 use crate::{
     expressions::{ScopedExpression, UnresolvedExpr},
@@ -37,7 +37,7 @@ where
     let lookups = syn.lookups().iter().collect::<Vec<_>>();
     let tables_sto = lookups
         .iter()
-        .map(|lookup| tables_for_lookup(syn, lookup))
+        .map(|lookup| tables_for_lookup(syn, lookup, TableData::get_rows))
         .collect::<Vec<_>>();
     let tables = tables_sto
         .iter()

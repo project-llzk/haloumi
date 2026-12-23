@@ -22,6 +22,7 @@ use haloumi_synthesis::{
     SynthesizedCircuit,
     eq_constraint::EqConstraint,
     io::{AdviceIO, InstanceIO},
+    regions::TableData,
 };
 use std::collections::BTreeMap;
 
@@ -303,7 +304,11 @@ where
     let groups = syn.groups();
     let tail = syn.recorded_rows_end();
     for lookup in syn.lookups() {
-        let table = tables_for_lookup(syn, lookup);
+        let table = tables_for_lookup(
+            syn,
+            lookup,
+            TableData::get_rows_including_blanket_fill_starts,
+        );
         let extra = cb.additional_dependencies(lookup);
         let mut valid_constants = std::collections::BTreeSet::new();
         let mut factors = lookup

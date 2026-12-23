@@ -597,6 +597,41 @@ fn constant_lookup() -> Circuit {
     )
 }
 
+#[test]
+fn accepts_constant_lookup_value_from_blanket_fill() {
+    let circuit = synthesize!(
+        |cs, c| {
+            let table = cs.lookup_table_column();
+            cs.lookup("blanket-filled lookup", |v| {
+                vec![(
+                    v.query_selector(c.selector) * v.query_advice(c.left, 0),
+                    table,
+                )]
+            });
+        },
+        |syn, c| {
+            syn.enter_region("lookup input".into(), None, Some(0.into()));
+            syn.enable_selector(&c.selector, 0);
+            syn.on_advice_assigned(c.left, 0);
+            syn.exit_region();
+
+            let table = Column::new(0, Fixed);
+            syn.enter_region("lookup table".into(), None, Some(0.into()));
+            syn.on_fixed_assigned(table, 0, Fr::ONE);
+            syn.fill_from_row(table, 1, Fr::ZERO);
+            syn.exit_region();
+            syn.mark_region_as_table();
+        }
+    );
+
+    // At inactive rows the lookup input folds to zero, which is present in the
+    // table's blanket-filled suffix. Only the active row needs a lookup in IR.
+    assert_eq!(
+        selections(&circuit, &DefaultLookupCallbacks),
+        [("Main", lookup_tuples_at_row(0, &[0]))]
+    );
+}
+
 /// The membership callback verifies the constant tuple, leaving the group with an empty selection.
 #[test]
 fn discards_verified_constant_lookup() {

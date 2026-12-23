@@ -176,11 +176,7 @@ pub mod groups {
         let mut used_names: HashSet<String> = HashSet::default();
         // For each set of groups with the same key we create equivalence classes and select a
         // leader for each class.
-        let mut eqv_class = disjoint::DisjointSet::new();
-        // Keeps track of the inserted elements in the equivalence class.
-        let eqv_class_ids: Vec<_> = (0..groups_ir.len())
-            .map(|_| eqv_class.add_singleton())
-            .collect();
+        let mut eqv_class = disjoint::DisjointSet::with_len(groups_ir.len());
         for groups in groups_by_key.values().filter(|groups| groups.len() > 1) {
             let aliases: HashMap<_, _> = groups
                 .iter()
@@ -194,23 +190,13 @@ pub mod groups {
                 let lhs = &groups_ir[*i];
                 let rhs = &groups_ir[*j];
                 if aliases[i] == aliases[j] && SymbolicEqv::equivalent(lhs, rhs) {
-                    eqv_class.join(eqv_class_ids[*i], eqv_class_ids[*j]);
+                    eqv_class.join(*i, *j);
                 }
             }
         }
 
-        // Flip the mapping between ids to recover them.
-        let eqv_class_ids: HashMap<_, _> = eqv_class_ids
-            .into_iter()
-            .enumerate()
-            .map(|(n, id)| (id, n))
-            .collect();
-
-        // For each group eqv class select a leader and annotate what groups need to be updated.
-        for (n, set) in eqv_class.sets().into_iter().enumerate() {
-            debug_assert!(!set.is_empty());
-            let set: Vec<_> = set.into_iter().map(|id| eqv_class_ids[&id]).collect();
-            // We arbitrarily chose the leader to be the first element.
+        let classes = split_by_callees(groups_ir, eqv_class.sets());
+        for (n, set) in classes.into_iter().enumerate() {
             let leader_id = set[0];
             leaders.push(leader_id);
             let leader = groups_ir.get(leader_id).unwrap();
@@ -221,6 +207,47 @@ pub mod groups {
         }
 
         (leaders, updated_calldata)
+    }
+
+    fn split_by_callees(
+        groups_ir: &[IRGroup<IRAexpr>],
+        mut classes: Vec<Vec<usize>>,
+    ) -> Vec<Vec<usize>> {
+        // Groups can have identical local constraints but call different child bodies.
+        // Each split can distinguish callers one level higher in the call tree.
+        loop {
+            let mut leader = vec![0; groups_ir.len()];
+            for class in &classes {
+                for &id in class {
+                    leader[id] = class[0];
+                }
+            }
+            let mut refined: Vec<Vec<usize>> = Vec::new();
+            let class_count = classes.len();
+            for class in classes {
+                if class.len() == 1 || groups_ir[class[0]].callsites().is_empty() {
+                    refined.push(class);
+                    continue;
+                }
+                let mut by_callees = HashMap::new();
+                for id in class {
+                    let callees: Vec<_> = groups_ir[id]
+                        .callsites()
+                        .iter()
+                        .map(|call| leader[call.callee_id()])
+                        .collect();
+                    let index = by_callees.entry(callees).or_insert_with(|| {
+                        refined.push(Vec::new());
+                        refined.len() - 1
+                    });
+                    refined[*index].push(id);
+                }
+            }
+            classes = refined;
+            if classes.len() == class_count {
+                return classes;
+            }
+        }
     }
 
     /// Updates the name of the group and the names of the functions each callsite references.
@@ -241,6 +268,62 @@ pub mod groups {
     mod tests {
         use super::*;
         use haloumi_ir::{Slot, stmt::IRStmt};
+
+        /// Same-key parents forward their inputs to same-key children. Only two
+        /// children require the inputs to agree. Their parents may share a body.
+        #[test]
+        fn dedup_preserves_which_child_a_parent_calls() {
+            use haloumi_ir::groups::callsite::CallSite;
+
+            let inputs = || Slot::args(2).into_iter().map(IRAexpr::slot).collect();
+            let child = |id| {
+                IRGroup::new("child".into(), id)
+                    .with_key(Some(1))
+                    .with_input_count(2)
+            };
+            let require_equal_inputs = IRStmt::eq(
+                IRAexpr::slot(Slot::Arg(0.into())),
+                IRAexpr::slot(Slot::Arg(1.into())),
+            );
+            let wrapper = |id, key, callee: &IRGroup<IRAexpr>| {
+                IRGroup::new("wrapper".into(), id)
+                    .with_key(Some(key))
+                    .with_input_count(2)
+                    .with_callsites([CallSite::new(
+                        0,
+                        callee.name().into(),
+                        callee.key().unwrap(),
+                        callee.id(),
+                        inputs(),
+                        vec![],
+                    )])
+            };
+            let a = child(0).with_gates([require_equal_inputs.clone()]);
+            let b = child(1);
+            let c = child(2).with_gates([require_equal_inputs]);
+            let (p, q, r) = (wrapper(3, 2, &a), wrapper(4, 2, &b), wrapper(5, 2, &c));
+            let (outer_p, outer_q) = (wrapper(6, 3, &p), wrapper(7, 3, &q));
+            let groups = [a, b, c, p, q, r, outer_p, outer_q];
+            let (_, calls) = select_leaders(&groups);
+            let leader = |id: usize| calls[id].as_ref().unwrap().0;
+            assert_ne!(leader(0), leader(1));
+            assert_eq!(leader(0), leader(2));
+            assert_ne!(
+                leader(3),
+                leader(4),
+                "only the first parent requires equal inputs"
+            );
+            assert_eq!(
+                leader(3),
+                leader(5),
+                "both parents call equivalent children"
+            );
+            assert_ne!(
+                leader(6),
+                leader(7),
+                "the distinction reaches the grandparents"
+            );
+        }
 
         /// A requires its two inputs to agree because both gates constrain the same advice cell.
         /// B accepts unequal inputs because its gates constrain cells in different regions.

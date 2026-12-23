@@ -122,6 +122,7 @@ where
     F: Field,
 {
     id: usize,
+    recorded_rows_end: usize,
     lookups: Vec<Lookup<E>>,
     gates: Vec<Gate<E>>,
     eq_constraints: EqConstraintGraph<F>,
@@ -134,6 +135,18 @@ impl<F, E> SynthesizedCircuit<F, E>
 where
     F: Field,
 {
+    /// One past the largest observed row (including fixed fills and interfaces).
+    pub fn recorded_rows_end(&self) -> usize {
+        self.recorded_rows_end
+    }
+
+    /// Lower bound on the power-of-two domain, for proving that a rotation cannot wrap.
+    pub fn minimum_domain_size(&self) -> usize {
+        self.recorded_rows_end
+            .checked_next_power_of_two()
+            .unwrap_or(usize::MAX)
+    }
+
     /// Returns the list of gates in the constraint system.
     pub fn gates(&self) -> &[Gate<E>] {
         &self.gates

@@ -91,6 +91,45 @@ impl<F: Copy + std::fmt::Debug + Default> FixedData<F> {
             .unwrap_or(F::ZERO)
     }
 
+    /// Returns a value when every possible row in a column has that value.
+    pub fn uniform_value(&self, column: usize) -> Option<F>
+    where
+        F: Field,
+    {
+        let fills = self
+            .blanket_fills
+            .get(&column)
+            .map_or(&[][..], Vec::as_slice);
+        let mut fills = fills.iter().rev();
+        // The last fill determines the tail. Without any fill, unassigned rows are zero.
+        let (mut end, uniform) = fills.next().map_or((0, F::ZERO), |(r, v)| (r.start, *v));
+        let assigned = self.fixed.get(&column);
+        if assigned.is_some_and(|cells| cells.values().any(|&v| v != uniform)) {
+            return None;
+        }
+
+        // Earlier fills only apply before the later fills. A different background
+        // value is harmless if explicit assignments cover that entire interval.
+        for (start, value) in fills.map(|(r, v)| (r.start, *v)).chain([(0, F::ZERO)]) {
+            if value != uniform
+                && !(start..end).all(|row| assigned.is_some_and(|cells| cells.contains_key(&row)))
+            {
+                return None;
+            }
+            end = end.min(start);
+        }
+        Some(uniform)
+    }
+
+    /// Largest explicit assignment or blanket-fill start.
+    pub fn last_recorded_row(&self) -> Option<usize> {
+        self.fixed
+            .values()
+            .flat_map(|v| v.keys().copied())
+            .chain(self.blanket_fills.values().flatten().map(|(r, _)| r.start))
+            .max()
+    }
+
     /// Returns a copy of itself by selecting only the given columns.
     ///
     /// If a column is not in the fixed data returns an error.

@@ -15,7 +15,7 @@ use crate::{
     eq_constraint::{EqConstraint, EqConstraintArg, EqConstraintGraph},
     error::Error,
     gates::Gate,
-    groups::GroupBuilder,
+    groups::{GroupBuilder, Groups},
     io::{AdviceIO, InstanceIO},
     lookups::Lookup,
     regions::{FixedData, TableData},
@@ -31,16 +31,12 @@ use crate::{
 /// anything with them if your use case doesn't need dividing the circuit into groups.
 ///
 /// The circuit is represented as a table of cells divided into regions. The region boundaries are
-/// represented by a set of columns and an interval of the rows of the table. Regions cannot
-/// overlap and during synthesis there can only be one active region that must be exited before
-/// opening a new one.
+/// represented by a set of columns and an interval of the rows of the table. Regions may overlap in absolute coordinates. During synthesis one region is active at a time.
 ///
 /// Regions can represent lookup tables and these can only contain fixed columns.
 ///
-/// Regions also have a set of selectors that can be turned on per row of the region. These
-/// selectors are used to check what polynomials returned by the [`GateInfo`](haloumi_core::info_traits::GateInfo) instances are
-/// enabled in that row. The driver will emit IR for each polynomial that is enabled in each row of
-/// each region.
+/// Selector enables and explicit advice assignments are recorded at absolute rows.
+/// Finalization combines them across regions before group placement.
 pub struct Synthesizer<F: Field> {
     // Unique identifier wrt a driver instance for this synthesis process.
     id: usize,
@@ -95,8 +91,10 @@ impl<F: Field> Synthesizer<F> {
 
         let mut groups = self.groups.into_root().flatten();
         groups.propagate_selectors();
+        groups.finalize_ownership()?;
 
         Ok(SynthesizedCircuit {
+            recorded_rows_end: recorded_rows_end(&groups, &self.fixed, &self.eq_constraints)?,
             id: self.id,
             gates: cs.gates().into_iter().map(Gate::new).collect(),
             lookups: Lookup::load(&cs),
@@ -250,6 +248,35 @@ fn fill_tables<F: Field>(
         .into_iter()
         .map(|set| fixed.subset(set).map(TableData::new))
         .collect()
+}
+
+fn recorded_rows_end<F: Field>(
+    groups: &Groups,
+    fixed: &FixedData<F>,
+    eq_constraints: &EqConstraintGraph<F>,
+) -> Result<usize, Error> {
+    let starts = groups.region_starts();
+    let interface_rows = groups
+        .iter()
+        .flat_map(|g| g.inputs().iter().chain(g.outputs()))
+        .map(|c| c.absolute(|i| starts[&i]).1);
+    let copy_rows = eq_constraints
+        .vertices()
+        .into_iter()
+        .filter_map(|v| match v {
+            EqConstraintArg::Any(_, r) | EqConstraintArg::Fixed(_, r) => Some(r),
+            EqConstraintArg::Const(_) => None,
+        });
+    groups
+        .iter()
+        .flat_map(|g| g.regions())
+        .filter_map(|r| r.rows().last())
+        .chain(groups.selectors().keys().copied())
+        .chain(fixed.last_recorded_row())
+        .chain(interface_rows)
+        .chain(copy_rows)
+        .max()
+        .map_or(Ok(0), |last| last.checked_add(1).ok_or(Error::RowOverflow))
 }
 
 /// Add edges in the graph from fixed cells to their assigned values.

@@ -22,6 +22,7 @@ pub struct RegionDataImpl {
     columns: HashSet<Column<Any>>,
     /// The rows that this region starts and ends on, if known.
     rows: Option<(usize, usize)>,
+    assigned_advice: HashSet<(usize, usize)>,
     namespaces: Vec<String>,
 }
 
@@ -37,6 +38,7 @@ impl RegionDataImpl {
             enabled_selectors: Default::default(),
             columns: Default::default(),
             rows: region_start.map(|start| (*start, *start)),
+            assigned_advice: Default::default(),
             namespaces: Default::default(),
         }
     }
@@ -82,11 +84,11 @@ impl RegionDataImpl {
             "[Region '{}'] Updating extent with column = {column:?} and row = {row}",
             self.name()
         );
+        if column.is_advice() {
+            self.assigned_advice.insert((column.index(), row));
+        }
         self.columns.insert(column);
-        self.rows = Some(
-            self.rows
-                .map_or_else(|| (row, row), |(start, end)| (start.min(row), end.max(row))),
-        );
+        self.include_row(row);
 
         log::debug!(
             "[Region '{}'] Updated extent rows = {:?} | columns = {:?}",
@@ -97,10 +99,18 @@ impl RegionDataImpl {
     }
 
     pub fn enable_selector(&mut self, s: &dyn SelectorInfo, row: usize) {
+        self.include_row(row);
         self.enabled_selectors
             .entry(row)
             .or_default()
             .insert(s.id());
+    }
+
+    fn include_row(&mut self, row: usize) {
+        self.rows = Some(
+            self.rows
+                .map_or((row, row), |(start, end)| (start.min(row), end.max(row))),
+        );
     }
 
     pub fn rows(&self) -> Range<usize> {
@@ -199,6 +209,10 @@ impl<'a> RegionData<'a> {
     /// Returns a mapping of rows in the region to enabled selectors.
     pub fn enabled_selectors(&self) -> &'a HashMap<usize, SelectorSet> {
         self.inner.enabled_selectors()
+    }
+
+    pub(crate) fn assigned_advice(&self) -> &'a HashSet<(usize, usize)> {
+        &self.inner.assigned_advice
     }
 
     /// Returns the set of columns in the region.

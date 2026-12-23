@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Borrow,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::{Deref, DerefMut},
 };
 
@@ -15,10 +15,13 @@ use crate::io::{AdviceIO, CircuitIO, IOCell, InstanceIO};
 use haloumi_core::{
     expressions::ExprBuilder,
     query::{Advice, Instance},
-    table::{Any, Cell, ColumnType, RegionIndex, Rotation, RotationExt},
+    table::{Any, Cell, Column, ColumnType, RegionIndex, Rotation, RotationExt},
 };
 
 use super::regions::{RegionData, Regions};
+
+mod bounds;
+pub use bounds::GroupBounds;
 
 /// Alias to the type representing any group key.
 pub type GroupKey = u64;
@@ -68,6 +71,18 @@ impl GroupCell {
         match self {
             GroupCell::Assigned(cell) => Some(cell.region_index),
             _ => None,
+        }
+    }
+
+    /// Absolute column and row, using the assigning region's base for a region-relative label.
+    pub fn absolute(
+        &self,
+        base: impl FnOnce(RegionIndex) -> usize,
+    ) -> (haloumi_core::table::Column<Any>, usize) {
+        match self {
+            Self::Assigned(c) => (c.column, base(c.region_index) + c.row_offset),
+            Self::InstanceIO((col, row)) => ((*col).into(), *row),
+            Self::AdviceIO((col, row)) => ((*col).into(), *row),
         }
     }
 
@@ -155,10 +170,13 @@ impl GroupBase {
 pub struct Group {
     base: GroupBase,
     children: Vec<usize>,
+    id: usize,
+    owned_advice: HashMap<usize, Vec<bounds::AdviceRange>>,
+    interface_cells: HashMap<(Column<Any>, usize), Option<usize>>,
 }
 
 impl Group {
-    fn with_children(base: GroupBase, children: Vec<usize>) -> Self {
+    fn with_children(id: usize, base: GroupBase, children: Vec<usize>) -> Self {
         // Sanity check; if group is top level there cannot be any assigned cells.
         if base.kind == GroupKind::TopLevel {
             assert!(
@@ -174,7 +192,18 @@ impl Group {
                 "Cannot assign output cells in the top level"
             );
         }
-        Self { base, children }
+        Self {
+            base,
+            children,
+            id,
+            owned_advice: HashMap::new(),
+            interface_cells: HashMap::new(),
+        }
+    }
+
+    /// Visibility and ownership information for this concrete group.
+    pub fn bounds(&self) -> GroupBounds<'_> {
+        GroupBounds { group: self }
     }
 
     ///// Returns the regions' rows
@@ -239,27 +268,168 @@ impl DerefMut for Group {
 ///
 /// It is represented with a newtype to be able to add methods to this type.
 #[derive(Debug)]
-pub struct Groups(Vec<Group>);
+pub struct Groups {
+    groups: Vec<Group>,
+    selectors: BTreeMap<usize, crate::selector::SelectorSet>,
+}
+
+impl Groups {
+    /// Circuit-wide selector assignments by absolute row.
+    pub fn selectors(&self) -> &BTreeMap<usize, crate::selector::SelectorSet> {
+        &self.selectors
+    }
+
+    pub(crate) fn finalize_ownership(&mut self) -> Result<(), crate::error::Error> {
+        use bounds::AdviceOwner;
+        use std::collections::BTreeSet;
+        // Split only at footprint boundaries. Assignments matter where footprints overlap.
+        type RegionOwner = (usize, usize, usize);
+        #[derive(Default)]
+        struct Boundary {
+            enter: Vec<RegionOwner>,
+            leave: Vec<RegionOwner>,
+        }
+        let mut columns = BTreeMap::<usize, BTreeMap<usize, Boundary>>::new();
+        for (id, group) in self.iter().enumerate() {
+            for (index, region) in group.regions().into_iter().enumerate() {
+                let rows = region.rows();
+                let owner = (id, rows.start, index);
+                for col in region.columns().iter().filter(|c| c.is_advice()) {
+                    let events = columns.entry(col.index()).or_default();
+                    events.entry(rows.start).or_default().enter.push(owner);
+                    events.entry(rows.end).or_default().leave.push(owner);
+                }
+            }
+        }
+        let root = self.len() - 1;
+        // Only exposed advice cells need their region base copied to another group.
+        let mut interface_groups = BTreeMap::new();
+        let starts = self.region_starts();
+        for id in 0..self.len() {
+            let mut interface: HashSet<_> = self[id]
+                .children(self)
+                .into_iter()
+                .flat_map(|(_, g)| g.inputs().iter().chain(g.outputs()))
+                .map(|c| c.absolute(|i| starts[&i]))
+                .collect();
+            interface.extend(
+                self[id]
+                    .inputs()
+                    .iter()
+                    .chain(self[id].outputs())
+                    .map(|c| c.absolute(|i| starts[&i])),
+            );
+            for &(col, row) in &interface {
+                if col.is_advice() {
+                    interface_groups
+                        .entry((col.index(), row))
+                        .or_insert_with(Vec::new)
+                        .push(id);
+                }
+            }
+            let group = &mut self.groups[id];
+            group.interface_cells = interface.into_iter().map(|cell| (cell, None)).collect();
+        }
+
+        for (col, mut events) in columns {
+            events.entry(0).or_default(); // Include the root-owned prefix before the first region.
+            let mut active = BTreeSet::new();
+            let mut events = events.into_iter().peekable();
+            while let Some((row, boundary)) = events.next() {
+                for region in boundary.leave {
+                    active.remove(&region);
+                }
+                active.extend(boundary.enter);
+                let end = events.peek().map_or(usize::MAX, |(next, _)| next - 1);
+                let mut owners = Vec::new();
+                match active.len() {
+                    0 => owners.push((root, AdviceOwner::RootFallback)),
+                    1 => {
+                        let &(id, base, _) = active.first().unwrap();
+                        owners.push((id, AdviceOwner::Region(base)));
+                    }
+                    _ => {
+                        let mut by_group = BTreeMap::new();
+                        for &(id, _, index) in &active {
+                            by_group.entry(id).or_insert_with(Vec::new).push(index);
+                        }
+                        let single_group = by_group.len() == 1;
+                        for (id, regions) in by_group {
+                            let footprint_base = single_group
+                                .then(|| self[id].regions.region(regions[0]).rows().start);
+                            owners.push((
+                                id,
+                                AdviceOwner::Overlap {
+                                    regions,
+                                    footprint_base,
+                                },
+                            ));
+                        }
+                    }
+                }
+                // Across groups, every row of an overlap must have exactly one explicit owner.
+                if owners.len() > 1 {
+                    for row in row..=end {
+                        let mut assigned = owners
+                            .iter()
+                            .filter(|(id, owner)| {
+                                owner.region_base(&self[*id], (col, row)).is_some()
+                            })
+                            .map(|(id, _)| *id);
+                        let groups = match (assigned.next(), assigned.next()) {
+                            (Some(_), None) => continue,
+                            (Some(first), Some(second)) => {
+                                [first, second].into_iter().chain(assigned).collect()
+                            }
+                            _ => owners.iter().map(|(id, _)| *id).collect(),
+                        };
+                        return Err(crate::error::Error::AmbiguousOwnership { col, row, groups });
+                    }
+                }
+                for (&(_, row), groups) in interface_groups.range((col, row)..=(col, end)) {
+                    let base = owners
+                        .iter()
+                        .find_map(|(id, owner)| owner.region_base(&self[*id], (col, row)));
+                    for &id in groups {
+                        self.groups[id]
+                            .interface_cells
+                            .insert((Column::new(col, Any::Advice), row), base);
+                    }
+                }
+                for (id, owner) in owners {
+                    self.groups[id].owned_advice.entry(col).or_default().push(
+                        bounds::AdviceRange {
+                            rows: row..=end,
+                            owner,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 impl Groups {
     /// Give each region the circuit-wide selector values on the physical rows it covers.
     pub(crate) fn propagate_selectors(&mut self) {
         let mut by_row: BTreeMap<usize, crate::selector::SelectorSet> = BTreeMap::new();
-        for group in &self.0 {
+        for group in &self.groups {
             for region in group.regions() {
                 for (&row, selectors) in region.enabled_selectors() {
                     by_row.entry(row).or_default().union_with(selectors);
                 }
             }
         }
-        for group in &mut self.0 {
+        for group in &mut self.groups {
             group.regions.apply_selectors(&by_row);
         }
+        self.selectors = by_row;
     }
 
     /// Returns a mapping between the region indices and their starting rows.
     pub fn region_starts(&self) -> HashMap<RegionIndex, usize> {
-        self.0
+        self.groups
             .iter()
             .flat_map(|g| g.regions())
             .map(|r| {
@@ -346,7 +516,7 @@ impl Groups {
 
 impl AsRef<[Group]> for Groups {
     fn as_ref(&self) -> &[Group] {
-        self.0.as_ref()
+        self.groups.as_ref()
     }
 }
 
@@ -360,7 +530,7 @@ impl Deref for Groups {
     type Target = Vec<Group>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.groups
     }
 }
 
@@ -473,14 +643,17 @@ impl GroupTree {
             child.flatten_impl(groups);
             child_indices.push(groups.len() - 1);
         }
-        groups.push(Group::with_children(self.base, child_indices));
+        groups.push(Group::with_children(groups.len(), self.base, child_indices));
     }
 
     /// Transforms the tree into a read-only flat representation.
     pub fn flatten(self) -> Groups {
         let mut groups = vec![];
         self.flatten_impl(&mut groups);
-        Groups(groups)
+        Groups {
+            groups,
+            selectors: Default::default(),
+        }
     }
 }
 
@@ -619,6 +792,83 @@ mod tests {
         fn id(&self) -> usize {
             0
         }
+    }
+
+    fn overlapping_groups(child_rows: &[usize], separate: bool) -> Groups {
+        let mut builder = GroupBuilder::new();
+        let mut indices = (0..).map(RegionIndex::from);
+        let mut tables = Vec::new();
+        let mut add_region = |builder: &mut GroupBuilder, rows: &[usize]| {
+            let regions = builder.regions_mut();
+            regions.push(|| "overlap", &mut indices, &mut tables, None, None);
+            regions
+                .edit(|r| {
+                    for &row in rows {
+                        r.update_extent(Column::new(0, Any::Advice), row);
+                    }
+                })
+                .unwrap();
+            regions.commit();
+        };
+        add_region(&mut builder, &[0, 4]);
+        if separate {
+            builder.push("child".into(), 1);
+        }
+        add_region(&mut builder, child_rows);
+        if separate {
+            builder.pop();
+        }
+        builder.into_root().flatten()
+    }
+
+    #[test]
+    fn assignment_overrides_footprint_and_outside_defaults_to_root() {
+        let mut groups = overlapping_groups(&[1, 2], true);
+        groups.groups[0]
+            .base
+            .outputs
+            .push(GroupCell::AdviceIO((Column::new(0, Advice), 2)));
+        groups.finalize_ownership().unwrap();
+        let child = groups[0].bounds();
+        let root = groups[1].bounds();
+        assert!(root.within_bounds((Column::new(0, Any::Advice), 2)));
+        assert!(!root.owns_advice(0, 2));
+        assert_eq!(root.advice_region_base(0, 2), Some(1));
+        assert!(root.owns_advice(1, usize::MAX));
+        assert!(!child.owns_advice(1, usize::MAX));
+        assert!(!root.within_bounds((Column::new(0, Any::Advice), 1)));
+        assert_eq!(root.advice_region_base(0, 1), None);
+        for (row, child_owns, base) in [(1, true, Some(1)), (3, false, Some(0)), (5, false, None)] {
+            assert_eq!(child.owns_advice(0, row), child_owns);
+            assert_eq!(root.owns_advice(0, row), !child_owns);
+            let owner = if child_owns { child } else { root };
+            assert_eq!(owner.advice_region_base(0, row), base);
+        }
+    }
+
+    #[test]
+    fn only_distinct_groups_compete_for_unassigned_cells() {
+        let mut groups = overlapping_groups(&[1, 3], true);
+        assert!(matches!(
+            groups.finalize_ownership(),
+            Err(crate::error::Error::AmbiguousOwnership { col: 0, row: 2, .. })
+        ));
+        let mut groups = overlapping_groups(&[1, 3], false);
+        groups.finalize_ownership().unwrap();
+        let bounds = groups[0].bounds();
+        assert!(bounds.owns_advice(0, 2));
+        assert_eq!(bounds.advice_region_base(0, 1), Some(1));
+        assert_eq!(bounds.advice_region_base(0, 2), Some(0));
+    }
+
+    #[test]
+    fn duplicate_advice_assignment_across_groups_is_ambiguous() {
+        let mut groups = overlapping_groups(&[0], true);
+        assert!(matches!(
+            groups.finalize_ownership(),
+            Err(crate::error::Error::AmbiguousOwnership { col: 0, row: 0, groups })
+                if groups == [0, 1]
+        ));
     }
 
     #[test]

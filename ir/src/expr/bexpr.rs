@@ -81,6 +81,27 @@ impl<T: Arbitrary> Arbitrary for IRBexpr<T> {
 }
 
 impl<T> IRBexpr<T> {
+    pub(crate) fn visit_operands(&self, visit: &mut impl FnMut(&T)) {
+        match &self.0 {
+            IRBexprImpl::True | IRBexprImpl::False => {}
+            IRBexprImpl::Det(expr) => visit(expr),
+            IRBexprImpl::Cmp(_, lhs, rhs) => {
+                visit(lhs);
+                visit(rhs);
+            }
+            IRBexprImpl::And(terms) | IRBexprImpl::Or(terms) => {
+                for term in terms {
+                    term.visit_operands(visit);
+                }
+            }
+            IRBexprImpl::Not(term) => term.visit_operands(visit),
+            IRBexprImpl::Implies(lhs, rhs) | IRBexprImpl::Iff(lhs, rhs) => {
+                lhs.visit_operands(visit);
+                rhs.visit_operands(visit);
+            }
+        }
+    }
+
     /// Transforms the inner expression into a different type.
     pub fn map<O>(self, f: &mut impl FnMut(T) -> O) -> IRBexpr<O> {
         match self.0 {

@@ -5,6 +5,19 @@ use std::sync::Arc;
 /// Errors that can raise while synthesizing a circuit.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// A recorded row has no representable exclusive upper bound.
+    #[error("circuit row index overflow")]
+    RowOverflow,
+    /// Multiple groups claim the same advice cell.
+    #[error("ambiguous ownership of advice column {col} row {row} in groups {groups:?}")]
+    AmbiguousOwnership {
+        /// Advice column index.
+        col: usize,
+        /// Absolute row.
+        row: usize,
+        /// Competing concrete group IDs.
+        groups: Vec<usize>,
+    },
     /// Raised by [`CircuitIO`](crate::io::CircuitIO) if the specification is not valid.
     #[error("sets are not disjoint")]
     IOValidation,

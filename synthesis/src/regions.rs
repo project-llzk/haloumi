@@ -118,6 +118,15 @@ impl Regions {
         None
     }
 
+    /// Returns the committed region at the given zero-based position in this collection.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is out of bounds.
+    pub fn region(&self, index: usize) -> RegionData<'_> {
+        RegionData::new(&self.regions[index])
+    }
+
     /// Returns the list of regions.
     pub fn regions(&self) -> Vec<RegionData<'_>> {
         self.regions.iter().map(RegionData::new).collect()

@@ -130,6 +130,13 @@ impl<C: ColumnType> Column<C> {
     }
 }
 
+impl Column<Any> {
+    /// Returns true if the column is an advice column.
+    pub fn is_advice(&self) -> bool {
+        matches!(self.column_type, Any::Advice)
+    }
+}
+
 impl From<Column<Fixed>> for Column<Any> {
     fn from(value: Column<Fixed>) -> Self {
         Self {

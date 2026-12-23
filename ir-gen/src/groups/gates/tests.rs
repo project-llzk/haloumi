@@ -164,3 +164,20 @@ fn reports_unmatched_selected_gate() {
         matches!(error, IRGroupGenError::Placement(message) if message.contains("unmatched gate 'root gate'"))
     );
 }
+
+/// A gate callback may assume determinism for root advice, but the child's cell is private.
+#[test]
+fn checks_advice_slot_in_gate_assume_deterministic() {
+    let circuit = root_gate();
+    let selected = root_gate_at_row_one();
+    let rewrite =
+        |slot| RewritePatternSet::new(TestRewrite(Some(IRStmt::assume_deterministic(slot))));
+    let visible = Slot::advice_abs(0, 1);
+    let statements = lower_in_root(&circuit, &selected, &rewrite(visible)).unwrap();
+    assert_eq!(statements, [IRStmt::assume_deterministic(visible)]);
+
+    let private = Slot::advice_abs(1, 1);
+    let error = lower_in_root(&circuit, &selected, &rewrite(private)).unwrap_err();
+    assert!(matches!(error, IRGroupGenError::Placement(message)
+        if message.contains("gate 'root gate'") && message.contains("inaccessible advice cell (1, 1)")));
+}

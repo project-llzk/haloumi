@@ -1,7 +1,7 @@
 use haloumi_synthesis::groups::GroupBounds;
 use std::{collections::HashMap, convert::Infallible};
 
-use super::placement::{Selection, check_rewrite};
+use super::placement::{Selection, check_rewrite, check_rewrite_slots};
 use ff::Field;
 use haloumi_core::expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo};
 use haloumi_ir::{Slot, meta::HasMeta as _, stmt::IRStmt};
@@ -67,6 +67,9 @@ where
             }
             Ok::<_, IRGroupGenError>(())
         })?;
+        check_rewrite_slots(&mut region_ir, bounds, || {
+            format!("lookup tuples {active:?} at row {row}")
+        })?;
         region_ir.meta_mut().at_row(row);
 
         // Cloned templates must use fresh temporaries on each row.
@@ -116,6 +119,69 @@ fn rebase_temps<T: std::fmt::Debug>(stmt: &mut IRStmt<ExprOrTemp<T>>, temps: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The callback's direct advice slot belongs to a sibling of the group lowering the lookup.
+    #[test]
+    fn checks_advice_slot_in_lookup_assume_deterministic() {
+        use crate::{groups::test_support::*, lookups::callbacks::LookupResult};
+        use halo2curves::bn256::Fr;
+        use haloumi_core::synthesis::SynthesizerLike;
+        use haloumi_mock_halo2::plonk::Expression;
+        use haloumi_synthesis::{lookups::Lookup, synthesizer::Synthesizer};
+
+        struct AssumeSiblingAdvice;
+        impl LookupCallbacks<Fr, Expression<Fr>> for AssumeSiblingAdvice {
+            fn on_lookup<'a>(
+                &self,
+                _: &'a Lookup<Expression<Fr>>,
+                _: &dyn LookupTableGenerator<Fr>,
+                _: &mut Temps,
+            ) -> LookupResult<'a, Expression<Fr>> {
+                Ok(IRStmt::assume_deterministic(Slot::advice_rel(1, 1, 0)))
+            }
+        }
+
+        let circuit = synthesize!(
+            |cs, c| {
+                let table = cs.lookup_table_column();
+                cs.lookup("left advice", |v| vec![(v.query_advice(c.left, 0), table)]);
+            },
+            |syn, c| {
+                enter_group(syn, "left", 1, c.left);
+                syn.exit_group(Interface::default());
+                enter_group(syn, "right", 2, c.right);
+                syn.exit_group(Interface::default());
+            }
+        );
+        let groups = circuit.groups();
+        let bounds = groups[0].bounds();
+        let io = groups.groups_io();
+        let size = circuit.minimum_domain_size();
+        let row = Row::new(
+            0,
+            io.advice_io(bounds.id()),
+            io.instance_io(bounds.id()),
+            circuit.fixed_data(),
+        )
+        .with_layout(groups.selectors(), size)
+        .for_group(bounds);
+        let selected = Selection {
+            lookups: [(1, vec![0])].into(),
+            ..Default::default()
+        };
+        let error = codegen_lookup_invocations(
+            &circuit,
+            &selected,
+            bounds,
+            size,
+            row,
+            &AssumeSiblingAdvice,
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(error, IRGroupGenError::Placement(message)
+            if message.contains("lookup tuples [0]") && message.contains("inaccessible advice cell (1, 1)")));
+    }
 
     type S = IRStmt<ExprOrTemp<()>>;
 

@@ -15,6 +15,7 @@ use haloumi_core::{
     lookups::LookupActivation,
     table::{Any, Column},
 };
+use haloumi_ir::{Slot, stmt::IRStmt};
 use haloumi_synthesis::groups::{Group, GroupBounds};
 
 use haloumi_synthesis::{
@@ -133,6 +134,27 @@ pub(crate) fn check_rewrite<F: Field, E: EvaluableExpr<F>>(
         )));
     }
     Ok(())
+}
+
+/// Check advice operands stored directly in the statement, outside its expressions.
+pub(super) fn check_rewrite_slots<T>(
+    stmt: &mut IRStmt<T>,
+    bounds: GroupBounds<'_>,
+    source: impl Fn() -> String,
+) -> Result<(), IRGroupGenError> {
+    stmt.try_map_slot_inplace(&mut |slot| {
+        if let Slot::Advice(cell) = slot {
+            let (col, row) = (cell.col(), cell.row());
+            if !bounds.within_bounds((Column::new(col, Any::Advice), row)) {
+                return Err(IRGroupGenError::Placement(format!(
+                    "{} rewrite in group {} references inaccessible advice cell ({col}, {row})",
+                    source(),
+                    bounds.id()
+                )));
+            }
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn distribute<F, E>(

@@ -135,11 +135,6 @@ impl Column<Any> {
     pub fn is_advice(&self) -> bool {
         matches!(self.column_type, Any::Advice)
     }
-
-    /// Returns true if the column is an instance column.
-    pub fn is_instance(&self) -> bool {
-        matches!(self.column_type, Any::Instance)
-    }
 }
 
 impl From<Column<Fixed>> for Column<Any> {

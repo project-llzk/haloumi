@@ -115,6 +115,81 @@ fn places_rotated_polynomials_and_sibling_copy_in_every_visible_group() {
     );
 }
 
+/// A selector beyond the last advice assignment extends the child's region.
+/// The gate on that unassigned advice cell belongs in the child alone.
+#[test]
+fn places_gate_in_child_when_selector_extends_region() {
+    let circuit = synthesize!(
+        |cs, c| {
+            cs.create_gate("zero", |v| {
+                vec![v.query_selector(c.selector) * v.query_advice(c.left, 0)]
+            });
+        },
+        |syn, c| {
+            syn.enter_group("child".into(), 1u64);
+            syn.enter_region("region".into(), Some(0.into()), Some(0.into()));
+            syn.on_advice_assigned(c.left, 0);
+            syn.enable_selector(&c.selector, 2);
+            syn.exit_region();
+            syn.exit_group(Interface::default());
+        }
+    );
+    let zero_gate = 0;
+    let polynomial = 0;
+    let selector_row = 2;
+    assert_eq!(
+        selections(&circuit, &DefaultLookupCallbacks),
+        [
+            ("child", gate_at_row(zero_gate, selector_row, &[polynomial])),
+            ("Main", Selection::default()),
+        ]
+    );
+}
+
+/// The first sibling enables the gate on a row shared by both regions.
+/// The second sibling assigns the queried cell there, so it alone gets the gate.
+#[test]
+fn places_gate_with_assigning_sibling_when_selector_extends_into_its_region() {
+    let circuit = synthesize!(
+        |cs, c| {
+            cs.create_gate("zero", |v| {
+                vec![v.query_selector(c.selector) * v.query_advice(c.left, 0)]
+            });
+        },
+        |syn, c| {
+            syn.enter_group("first".into(), 1u64);
+            syn.enter_region("first region".into(), Some(0.into()), Some(0.into()));
+            syn.on_advice_assigned(c.left, 0);
+            syn.enable_selector(&c.selector, 2);
+            syn.exit_region();
+            syn.exit_group(Interface::default());
+
+            syn.enter_group("second".into(), 2u64);
+            syn.enter_region("second region".into(), Some(1.into()), Some(2.into()));
+            syn.on_advice_assigned(c.left, 2);
+            syn.exit_region();
+            syn.exit_group(Interface::default());
+        }
+    );
+    let selector_row = 2;
+    let groups = circuit.groups();
+    assert_eq!(groups[0].regions()[0].rows(), 0..3);
+    assert_eq!(groups[1].regions()[0].rows(), 2..3);
+    let zero_gate = 0;
+    let polynomial = 0;
+    assert_eq!(
+        selections(&circuit, &DefaultLookupCallbacks),
+        [
+            ("first", Selection::default()),
+            (
+                "second",
+                gate_at_row(zero_gate, selector_row, &[polynomial])
+            ),
+            ("Main", Selection::default()),
+        ]
+    );
+}
+
 /// The left and nested advice cells are separately visible, but their sum requires a group that sees both.
 #[test]
 fn rejects_gate_with_no_admissible_group() {
@@ -168,6 +243,53 @@ fn rotation_before_row_zero_requires_domain_size() {
         },
         |syn, c| {
             enable_at_zero(syn, c.selector);
+        }
+    );
+    assert_placement_error(&circuit, &DefaultLookupCallbacks, "domain size (k)");
+}
+
+/// The previous row wraps at row zero, but every possible target has fixed value one.
+#[test]
+fn folds_wrapped_fixed_query_with_assigned_prefix_and_uniform_fill() {
+    let circuit = synthesize!(
+        |cs, c| {
+            let fixed = cs.fixed_column();
+            cs.create_gate("previous fixed is one", |v| {
+                vec![
+                    v.query_selector(c.selector)
+                        * (v.query_fixed(fixed, -1) - Expression::Constant(Fr::ONE)),
+                ]
+            });
+        },
+        |syn, c| {
+            enable_at_zero(syn, c.selector);
+            let fixed = Column::new(0, Fixed);
+            syn.on_fixed_assigned(fixed, 0, Fr::ONE);
+            syn.fill_from_row(fixed, 1, Fr::ONE);
+        }
+    );
+    assert_eq!(
+        selections(&circuit, &DefaultLookupCallbacks),
+        [("Main", Selection::default())]
+    );
+}
+
+/// At domain size four the rotation lands in the unassigned gap at row one.
+/// For larger domains it lands in the blanket fill, so placement needs k.
+#[test]
+fn wrapped_fixed_query_with_a_gap_still_needs_domain_size() {
+    let circuit = synthesize!(
+        |cs, c| {
+            let fixed = cs.fixed_column();
+            cs.create_gate("previous fixed", |v| {
+                vec![v.query_selector(c.selector) * v.query_fixed(fixed, -3)]
+            });
+        },
+        |syn, c| {
+            enable_at_zero(syn, c.selector);
+            let fixed = Column::new(0, Fixed);
+            syn.on_fixed_assigned(fixed, 0, Fr::ONE);
+            syn.fill_from_row(fixed, 3, Fr::ONE);
         }
     );
     assert_placement_error(&circuit, &DefaultLookupCallbacks, "domain size (k)");

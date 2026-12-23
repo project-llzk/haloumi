@@ -1,6 +1,6 @@
 use super::{
     IRGroupGenError,
-    placement::{Selection, check_rewrite},
+    placement::{Selection, check_rewrite, check_rewrite_slots},
     prepend_comment,
 };
 use crate::{
@@ -60,6 +60,7 @@ where
                 })?;
                 Ok(expression)
             })?;
+            check_rewrite_slots(&mut stmt, bounds, || format!("gate '{}'", gate.name()))?;
             stmt.meta_mut().at_group_gate(gate.name());
             stmt.propagate_meta();
             Ok(prepend_comment(

@@ -14,7 +14,7 @@ use crate::{
     ctx::IRCtx,
     error::Error,
     expressions::{ExpressionInRow, ScopedExpression, UnresolvedExpr},
-    groups::{self, relativize_eq_constraints},
+    groups,
     regions::region_data,
     temps::ExprOrTemp,
 };
@@ -69,6 +69,7 @@ where
         R: Into<RegionIndex>,
     {
         let regions = region_data(syn);
+
         for (index, mut stmt) in ir {
             let index = index.into();
             let region = regions[&index];
@@ -82,9 +83,14 @@ where
                 group,
                 region,
                 stmt,
-                ctx.advice_io_of_group(group_idx),
-                ctx.instance_io_of_group(group_idx),
-                syn.fixed_data(),
+                crate::regions::row::Row::new(
+                    0,
+                    ctx.advice_io_of_group(group_idx),
+                    ctx.instance_io_of_group(group_idx),
+                    syn.fixed_data(),
+                )
+                .with_layout(syn.groups().selectors(), syn.minimum_domain_size())
+                .for_group(syn.groups()[group_idx].bounds()),
             )?;
         }
         Ok(())
@@ -96,15 +102,12 @@ where
         E: EvaluableExpr<F>,
     {
         let ctx = self.ctx().clone();
-        let mut groups = self
+        let groups = self
             .0
             .take_body()
             .into_iter()
             .map(|g| g.try_map(&mut IRAexpr::try_from))
             .collect::<Result<Vec<_>, _>>()?;
-        for group in &mut groups {
-            relativize_eq_constraints(group, &ctx)?;
-        }
         Ok(ResolvedIRCircuit::new(IRCircuit::new(
             groups,
             ResolvedCtx(ctx, Prime::new::<F>()),

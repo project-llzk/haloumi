@@ -61,6 +61,12 @@ pub enum ColumnMatch<Q> {
     Missing(Vec<Q>),
 }
 
+#[derive(Clone, Copy)]
+enum BlanketFillStarts {
+    Include,
+    NotInclude,
+}
+
 impl<F: Copy + Default + std::fmt::Debug> TableData<F> {
     /// Creates a new table from the given fixed values.
     pub fn new(fixed: FixedData<F>) -> Self {
@@ -110,15 +116,22 @@ impl<F: Copy + Default + std::fmt::Debug> TableData<F> {
             })
     }
 
-    fn find_upper_limit(&self, tables: &[&BTreeMap<Fill, F>]) -> Result<usize, Error> {
+    fn find_upper_limit(
+        &self,
+        tables: &[&BTreeMap<Fill, F>],
+        blanket_fill_starts: BlanketFillStarts,
+    ) -> Result<usize, Error> {
         tables
             .iter()
             .map(|table| {
                 table
                     .keys()
                     .rev()
-                    .find(|k| matches!(k, Fill::Single(_)))
-                    .or_else(|| table.keys().rev().find(|k| !matches!(k, Fill::Single(_))))
+                    .find(|key| {
+                        matches!(blanket_fill_starts, BlanketFillStarts::Include)
+                            || matches!(key, Fill::Single(_))
+                    })
+                    .or_else(|| table.keys().next_back())
             })
             .collect::<Option<Vec<_>>>()
             .and_then(|upper_limits| upper_limits.into_iter().max())
@@ -129,13 +142,14 @@ impl<F: Copy + Default + std::fmt::Debug> TableData<F> {
     fn get_rows_impl(
         &self,
         cols: &[impl QueryInfo<Kind = Fixed> + Copy],
+        blanket_fill_starts: BlanketFillStarts,
     ) -> Result<Vec<Vec<F>>, Error> {
         let tables = cols
             .iter()
             .map(|c| &self.values[&c.column_index()])
             .collect::<Vec<_>>();
 
-        let upper_limit = self.find_upper_limit(&tables)?;
+        let upper_limit = self.find_upper_limit(&tables, blanket_fill_starts)?;
 
         tables
             .into_iter()
@@ -149,10 +163,27 @@ impl<F: Copy + Default + std::fmt::Debug> TableData<F> {
         &self,
         cols: &[impl QueryInfo<Kind = Fixed> + Copy],
     ) -> Option<Result<Vec<Vec<F>>, Error>> {
+        self.get_rows_with_fill_starts(cols, BlanketFillStarts::NotInclude)
+    }
+
+    /// Returns rows through the last explicit assignment or blanket-fill start
+    /// across the queried columns, so membership checks include filled suffixes.
+    pub fn get_rows_including_blanket_fill_starts(
+        &self,
+        cols: &[impl QueryInfo<Kind = Fixed> + Copy],
+    ) -> Option<Result<Vec<Vec<F>>, Error>> {
+        self.get_rows_with_fill_starts(cols, BlanketFillStarts::Include)
+    }
+
+    fn get_rows_with_fill_starts(
+        &self,
+        cols: &[impl QueryInfo<Kind = Fixed> + Copy],
+        blanket_fill_starts: BlanketFillStarts,
+    ) -> Option<Result<Vec<Vec<F>>, Error>> {
         if matches!(self.check_columns(cols), ColumnMatch::Missing(_)) {
             return None;
         }
-        Some(self.get_rows_impl(cols))
+        Some(self.get_rows_impl(cols, blanket_fill_starts))
     }
 
     fn collect_columns(&self) -> HashSet<usize> {

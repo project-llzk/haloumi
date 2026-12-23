@@ -72,15 +72,3 @@ macro_rules! basic_test {
     };
 }
 pub(crate) use basic_test;
-
-// The snapshots describe the intended output for overlapping regions.
-// Remove the expected panics when the planned PR #39 fixes code generation.
-macro_rules! expected_snapshot_mismatch {
-    ($($args:tt)*) => {
-        $crate::common::basic_test!(
-            #[should_panic(expected = "assertion failed: `(left == right)`")]
-            $($args)*
-        );
-    };
-}
-pub(crate) use expected_snapshot_mismatch;

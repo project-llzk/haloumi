@@ -11,16 +11,16 @@ use haloumi_ir::{
     expr::{ExprProperties, ExprProperty, IRAexpr},
     traits::Evaluate,
 };
-use haloumi_synthesis::io::{AdviceIO, InstanceIO};
+
 use haloumi_synthesis::regions::RegionData;
 
 use crate::{
     error::Error,
     expressions::constant_folding::ConstantFolding,
-    regions::region_row::RegionRow,
+    regions::row::Row,
     resolvers::{
-        ChallengeResolver, FixedQueryResolver, QueryResolver, ResolutionError, ResolvedQuery,
-        ResolvedSelector, ResolversProvider, SelectorResolver, boxed_resolver,
+        ChallengeResolver, QueryResolver, ResolutionError, ResolvedQuery, ResolvedSelector,
+        ResolversProvider, SelectorResolver, boxed_resolver,
     },
     temps::ExprOrTemp,
 };
@@ -80,19 +80,16 @@ impl<'e, E: Clone, F> ExpressionInRow<'e, E, F> {
         }
     }
 
-    /// Creates a [`ScopedExpression`] scoped by a
-    /// [`RegionRow`].
+    /// Converts the injected expression's region-relative anchor to an absolute row.
     pub(crate) fn scoped_in_region_row<'r>(
         self,
         region: RegionData<'r>,
-        advice_io: &'r AdviceIO,
-        instance_io: &'r InstanceIO,
-        fqr: &'r dyn FixedQueryResolver<F>,
+        scope: Row<'r, 'r, F>,
     ) -> Result<ScopedExpression<'e, 'r, F, E>, ExpressionError>
     where
         F: Field,
     {
-        // Rows in injected IR are relative offsets to the region but RegionRow expects the absolute
+        // Rows in injected IR are relative offsets to the region but the resolver expects the absolute
         // row number.
         let start = region
             .start()
@@ -102,7 +99,7 @@ impl<'e, E: Clone, F> ExpressionInRow<'e, E, F> {
             })?;
         Ok(ScopedExpression::from_cow(
             self.expr,
-            RegionRow::new(region, start + self.row, advice_io, instance_io, fqr),
+            scope.at(start + self.row),
         ))
     }
 }

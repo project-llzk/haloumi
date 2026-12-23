@@ -3,7 +3,6 @@
 (input in_0)
 (assert (= adv_5_0 adv_6_0))
 (assert (= adv_6_0 in_0))
-(assert (|| (= adv_5_0 11) (= adv_5_0 17)))
 (assert (|| (&& (= adv_0_0 7) (= adv_1_0 11)) (&& (= adv_0_0 13) (= adv_1_0 17))))
 (assert (|| (&& (= adv_2_0 7) (= adv_3_0 11)) (&& (= adv_2_0 13) (= adv_3_0 17))))
 (assert (|| (= adv_5_0 11) (= adv_5_0 17)))

@@ -1,10 +1,11 @@
+use haloumi_synthesis::groups::GroupBounds;
 use std::{collections::HashMap, convert::Infallible};
 
+use super::placement::{Selection, check_rewrite, check_rewrite_slots};
 use ff::Field;
 use haloumi_core::expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo};
-use haloumi_core::lookups::LookupActivation;
 use haloumi_ir::{Slot, meta::HasMeta as _, stmt::IRStmt};
-use haloumi_synthesis::{SynthesizedCircuit, selector::SelectorSet};
+use haloumi_synthesis::{SynthesizedCircuit, regions::TableData};
 
 use crate::{
     expressions::{ScopedExpression, UnresolvedExpr},
@@ -13,14 +14,16 @@ use crate::{
         callbacks::LookupCallbacks,
         table::{LookupTableGenerator, tables_for_lookup},
     },
-    patterns::find_selector_factors,
-    regions::region_row::RegionRow,
+    regions::row::Row,
     temps::{ExprOrTemp, Temp, Temps},
 };
 
 pub fn codegen_lookup_invocations<'sco, 'syn, 'ctx, 'cb, F, E>(
     syn: &'syn SynthesizedCircuit<F, E>,
-    region_rows: &[RegionRow<'syn, 'ctx, 'syn, F>],
+    selected: &Selection<F>,
+    bounds: GroupBounds<'_>,
+    size: usize,
+    scope_row: Row<'ctx, 'syn, F>,
     lookup_cb: &'cb dyn LookupCallbacks<F, E>,
     generate_debug_comments: bool,
 ) -> Result<Vec<IRStmt<UnresolvedExpr<'syn, 'sco, F, E>>>, IRGroupGenError>
@@ -34,76 +37,40 @@ where
     let lookups = syn.lookups().iter().collect::<Vec<_>>();
     let tables_sto = lookups
         .iter()
-        .map(|lookup| tables_for_lookup(syn, lookup))
+        .map(|lookup| tables_for_lookup(syn, lookup, TableData::get_rows))
         .collect::<Vec<_>>();
     let tables = tables_sto
         .iter()
         .map(|t| -> &dyn LookupTableGenerator<F> { t })
         .collect::<Vec<_>>();
     let mut temps = Temps::new();
-    let gating = lookups
-        .iter()
-        .map(|lookup| match lookup.activation() {
-            LookupActivation::Inferred => lookup_gating_selectors(lookup.inputs()),
-            _ => SelectorSet::default(),
-        })
-        .collect::<Vec<_>>();
-    let has_selectors = lookups
-        .iter()
-        .any(|lookup| matches!(lookup.activation(), LookupActivation::Selector(_)));
-    // Without explicit selectors the callback receives the full list once per group.
-    let common_template = if has_selectors {
-        None
-    } else {
-        Some(lookup_cb.on_lookups(&lookups, &tables, &mut temps)?)
-    };
     let mut templates = HashMap::new();
     let mut statements = Vec::new();
-    for rr in region_rows {
-        let inferred_live = |idx: usize| gating[idx].iter().all(|id| rr.selector_is_enabled(id));
-        let ir = if let Some(ir) = &common_template {
-            if !(0..lookups.len()).any(inferred_live) {
-                continue;
-            }
-            ir
-        } else {
-            // Callbacks can combine lookups. Cache one template for each enabled set.
-            let active = lookups
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, lookup)| match lookup.activation() {
-                    LookupActivation::Selector(id) if !rr.selector_is_enabled(id) => None,
-                    _ => Some(idx),
-                })
-                .collect::<Vec<_>>();
-            if !active.iter().copied().any(inferred_live) {
-                continue;
-            }
-            match templates.entry(active) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let active_lookups = entry
-                        .key()
-                        .iter()
-                        .map(|&idx| lookups[idx])
-                        .collect::<Vec<_>>();
-                    let active_tables = entry
-                        .key()
-                        .iter()
-                        .map(|&idx| tables[idx])
-                        .collect::<Vec<_>>();
-                    entry.insert(lookup_cb.on_lookups(
-                        &active_lookups,
-                        &active_tables,
-                        &mut temps,
-                    )?)
-                }
+    for (&row, active) in &selected.lookups {
+        let ir = match templates.entry(active) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let tuples = active.iter().map(|&i| lookups[i]).collect::<Vec<_>>();
+                let relations = active.iter().map(|&i| tables[i]).collect::<Vec<_>>();
+                e.insert(lookup_cb.on_lookups(&tuples, &relations, &mut temps)?)
             }
         };
+        let rr = scope_row.at(row);
         let mut region_ir = ir.map_into(&mut |e| {
-            e.map_into(|e| ScopedExpression::from_ref(e.as_ref(), *rr).simplified())
+            e.map_into(|e| ScopedExpression::from_ref(e.as_ref(), rr).simplified())
         });
-        region_ir.meta_mut().at_row(rr.row_number());
+        region_ir.try_map_inplace(&mut |value| {
+            if let ExprOrTemp::Expr(e) = value {
+                check_rewrite(e.as_ref(), row, size, bounds, || {
+                    format!("lookup tuples {active:?}")
+                })?;
+            }
+            Ok::<_, IRGroupGenError>(())
+        })?;
+        check_rewrite_slots(&mut region_ir, bounds, || {
+            format!("lookup tuples {active:?} at row {row}")
+        })?;
+        region_ir.meta_mut().at_row(row);
 
         // Cloned templates must use fresh temporaries on each row.
         if !statements.is_empty() {
@@ -112,7 +79,7 @@ where
 
         statements.push(prepend_comment(
             region_ir,
-            || IRStmt::comment(format!("Lookups @ {} @ {}", rr.header(), rr.row_number())),
+            || IRStmt::comment(format!("Lookups @ row {row}")),
             generate_debug_comments,
         ));
     }
@@ -149,21 +116,72 @@ fn rebase_temps<T: std::fmt::Debug>(stmt: &mut IRStmt<ExprOrTemp<T>>, temps: &mu
     .unwrap();
 }
 
-/// Returns the selectors that multiply every input of a lookup.
-fn lookup_gating_selectors<F, E: EvaluableExpr<F>>(inputs: &[E]) -> SelectorSet {
-    let mut inputs = inputs.iter().map(find_selector_factors);
-    let Some(mut gating) = inputs.next() else {
-        return SelectorSet::default();
-    };
-    for factors in inputs {
-        gating.intersect_with(&factors);
-    }
-    gating
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The callback's direct advice slot belongs to a sibling of the group lowering the lookup.
+    #[test]
+    fn checks_advice_slot_in_lookup_assume_deterministic() {
+        use crate::{groups::test_support::*, lookups::callbacks::LookupResult};
+        use halo2curves::bn256::Fr;
+        use haloumi_core::synthesis::SynthesizerLike;
+        use haloumi_mock_halo2::plonk::Expression;
+        use haloumi_synthesis::{lookups::Lookup, synthesizer::Synthesizer};
+
+        struct AssumeSiblingAdvice;
+        impl LookupCallbacks<Fr, Expression<Fr>> for AssumeSiblingAdvice {
+            fn on_lookup<'a>(
+                &self,
+                _: &'a Lookup<Expression<Fr>>,
+                _: &dyn LookupTableGenerator<Fr>,
+                _: &mut Temps,
+            ) -> LookupResult<'a, Expression<Fr>> {
+                Ok(IRStmt::assume_deterministic(Slot::advice_rel(1, 1, 0)))
+            }
+        }
+
+        let circuit = synthesize!(
+            |cs, c| {
+                let table = cs.lookup_table_column();
+                cs.lookup("left advice", |v| vec![(v.query_advice(c.left, 0), table)]);
+            },
+            |syn, c| {
+                enter_group(syn, "left", 1, c.left);
+                syn.exit_group(Interface::default());
+                enter_group(syn, "right", 2, c.right);
+                syn.exit_group(Interface::default());
+            }
+        );
+        let groups = circuit.groups();
+        let bounds = groups[0].bounds();
+        let io = groups.groups_io();
+        let size = circuit.minimum_domain_size();
+        let row = Row::new(
+            0,
+            io.advice_io(bounds.id()),
+            io.instance_io(bounds.id()),
+            circuit.fixed_data(),
+        )
+        .with_layout(groups.selectors(), size)
+        .for_group(bounds);
+        let selected = Selection {
+            lookups: [(1, vec![0])].into(),
+            ..Default::default()
+        };
+        let error = codegen_lookup_invocations(
+            &circuit,
+            &selected,
+            bounds,
+            size,
+            row,
+            &AssumeSiblingAdvice,
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(error, IRGroupGenError::Placement(message)
+            if message.contains("lookup tuples [0]") && message.contains("inaccessible advice cell (1, 1)")));
+    }
 
     type S = IRStmt<ExprOrTemp<()>>;
 

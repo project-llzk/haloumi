@@ -1,81 +1,82 @@
-use ff::Field;
-use haloumi_ir::{meta::HasMeta, stmt::IRStmt};
-use haloumi_synthesis::{
-    gates::Gate,
-    io::{AdviceIO, InstanceIO},
-    regions::RegionData,
+use super::{
+    IRGroupGenError,
+    placement::{Selection, check_rewrite, check_rewrite_slots},
+    prepend_comment,
 };
-
 use crate::{
     expressions::ScopedExpression,
     gates::{
         GateScope,
-        rewrite::{GateRewritePattern as _, RewritePatternSet},
+        rewrite::{GateRewritePattern, RewritePatternSet},
     },
-    groups::{IRGroupGenError, prepend_comment},
-    resolvers::FixedQueryResolver,
-    utils,
+    regions::row::Row,
 };
+use ff::Field;
+use haloumi_core::expressions::{EvaluableExpr, ExprBuilder, ExpressionInfo};
+use haloumi_ir::{meta::HasMeta, stmt::IRStmt};
+use haloumi_synthesis::SynthesizedCircuit;
+use haloumi_synthesis::groups::GroupBounds;
 
-/// Uses the given rewrite patterns to lower the gates on each region.
-pub fn lower_gates<'sco, 'syn, 'io, F, E>(
-    gates: &'syn [Gate<E>],
-    regions: &[RegionData<'syn>],
+pub(super) fn lower_gates<'syn, F, E>(
+    syn: &'syn SynthesizedCircuit<F, E>,
+    group_id: usize,
+    selected: &Selection<F>,
+    bounds: GroupBounds<'_>,
+    size: usize,
     patterns: &RewritePatternSet<F, E>,
-    advice_io: &'io AdviceIO,
-    instance_io: &'io InstanceIO,
-    fqr: &'syn dyn FixedQueryResolver<F>,
-    generate_debug_comments: bool,
-) -> Result<Vec<IRStmt<ScopedExpression<'syn, 'sco, F, E>>>, IRGroupGenError>
+    scope_row: Row<'syn, 'syn, F>,
+    comments: bool,
+) -> Result<Vec<IRStmt<ScopedExpression<'syn, 'syn, F, E>>>, IRGroupGenError>
 where
-    'syn: 'sco,
-    'io: 'sco + 'syn,
     F: Field,
-    E: Clone,
+    E: Clone + ExprBuilder<F> + EvaluableExpr<F> + ExpressionInfo,
 {
-    log::debug!("Got {} gates and {} regions", gates.len(), regions.len());
-    utils::product(regions, gates)
-        .map(|(r, g)| {
-            log::debug!("Lowering gate {} in region {}", g.name(), r.name());
-            let rows = r.rows();
-            let scope = GateScope::new(g, *r, (rows.start, rows.end), advice_io, instance_io, fqr);
-
+    let group = &syn.groups()[group_id];
+    selected
+        .gates
+        .iter()
+        .map(|(&id, instances)| {
+            let gate = &syn.gates()[id];
+            let scope = GateScope::new(gate, group.name(), instances, scope_row);
             let stmt = patterns.match_and_rewrite(scope)?.ok_or_else(|| {
-                IRGroupGenError::UnmatchedGate {
-                    name: scope.gate_name().to_owned(),
-                    region_index: scope
-                        .region_index()
-                        .as_deref()
-                        .map(ToString::to_string)
-                        .unwrap_or("unk".to_string()),
-                    region_name: scope.region_name().to_owned(),
+                IRGroupGenError::Placement(format!(
+                    "unmatched gate '{}' in group {group_id}",
+                    gate.name()
+                ))
+            })?;
+            let rows: std::collections::BTreeSet<_> =
+                instances.iter().map(|&(_, row)| row).collect();
+            let mut stmt = stmt.try_map(&mut |(row, expr)| {
+                if !rows.contains(&row) {
+                    return Err(IRGroupGenError::Placement(format!(
+                        "rewrite for '{}' returned unselected row {row}",
+                        gate.name()
+                    )));
                 }
+                let scope = scope_row.at(row);
+                let expression = ScopedExpression::from_cow(expr, scope).simplified();
+                check_rewrite(expression.as_ref(), row, size, bounds, || {
+                    format!("gate '{}'", gate.name())
+                })?;
+                Ok(expression)
             })?;
-
-            let mut stmt = stmt.try_map(&mut |(row, expr)| -> Result<_, IRGroupGenError> {
-                let rr = scope.region_row(row)?;
-                Ok(ScopedExpression::from_cow(expr, rr))
-            })?;
-            stmt.meta_mut().at_gate(
-                scope.gate_name(),
-                scope.region_header(),
-                scope.region_index(),
-                None,
-            );
+            check_rewrite_slots(&mut stmt, bounds, || format!("gate '{}'", gate.name()))?;
+            stmt.meta_mut().at_group_gate(gate.name());
             stmt.propagate_meta();
             Ok(prepend_comment(
                 stmt,
                 || {
                     IRStmt::comment(format!(
-                        "gate '{}' @ {} @ rows {}..={}",
-                        scope.gate_name(),
-                        scope.region_header().to_string(),
-                        scope.start_row(),
-                        scope.end_row()
+                        "gate '{}' in group '{}'",
+                        gate.name(),
+                        group.name()
                     ))
                 },
-                generate_debug_comments,
+                comments,
             ))
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

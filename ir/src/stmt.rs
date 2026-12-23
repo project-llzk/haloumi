@@ -346,7 +346,7 @@ impl<T> IRStmt<T> {
 
     /// Transforms the inner expression type into another.
     pub fn map<O>(self, f: &mut impl FnMut(T) -> O) -> IRStmt<O> {
-        match self.0 {
+        let mut mapped: IRStmt<O> = match self.0 {
             IRStmtImpl::ConstraintCall(call) => call.map(f).into(),
             IRStmtImpl::Constraint(constraint) => constraint.map(f).into(),
             IRStmtImpl::Comment(comment) => Comment::new(comment.value()).into(),
@@ -358,7 +358,9 @@ impl<T> IRStmt<T> {
             IRStmtImpl::BlockComment(bc) => {
                 BlockComment::new(bc.value().map(ToOwned::to_owned), bc.take_body().map(f)).into()
             }
-        }
+        };
+        mapped.1 = self.1;
+        mapped
     }
 
     /// Maps the statement's inner type to a tuple with the passed value.
@@ -403,7 +405,7 @@ impl<T> IRStmt<T> {
 
     /// Transforms the inner expression type into another, without moving.
     pub fn map_into<O>(&self, f: &mut impl FnMut(&T) -> O) -> IRStmt<O> {
-        match &self.0 {
+        let mut mapped: IRStmt<O> = match &self.0 {
             IRStmtImpl::ConstraintCall(call) => call.map_into(f).into(),
             IRStmtImpl::Constraint(constraint) => constraint.map_into(f).into(),
             IRStmtImpl::Comment(comment) => Comment::new(comment.value()).into(),
@@ -415,12 +417,14 @@ impl<T> IRStmt<T> {
             IRStmtImpl::BlockComment(bc) => {
                 BlockComment::new(bc.value().map(ToOwned::to_owned), bc.body().map_into(f)).into()
             }
-        }
+        };
+        mapped.1 = self.1;
+        mapped
     }
 
     /// Tries to transform the inner expression type into another.
     pub fn try_map<O, E>(self, f: &mut impl FnMut(T) -> Result<O, E>) -> Result<IRStmt<O>, E> {
-        Ok(match self.0 {
+        let mut mapped: IRStmt<O> = match self.0 {
             IRStmtImpl::ConstraintCall(call) => call.try_map(f)?.into(),
             IRStmtImpl::Constraint(constraint) => constraint.try_map(f)?.into(),
             IRStmtImpl::Comment(comment) => Comment::new(comment.value()).into(),
@@ -439,7 +443,9 @@ impl<T> IRStmt<T> {
                 bc.take_body().try_map(f)?,
             )
             .into(),
-        })
+        };
+        mapped.1 = self.1;
+        Ok(mapped)
     }
 
     /// Modifies the inner expression type in place.

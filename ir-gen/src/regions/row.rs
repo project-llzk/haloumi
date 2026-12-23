@@ -8,9 +8,21 @@ use haloumi_core::slot::{Slot as FuncIO, arg::ArgNo, output::OutputId as FieldId
 use haloumi_core::{
     info_traits::{ChallengeInfo, QueryInfo, SelectorInfo},
     query::{Advice, Fixed, Instance},
-    table::{ColumnType, Rotation},
+    table::{Any, Column, ColumnType, Rotation},
 };
 use haloumi_synthesis::io::{AdviceIO, CircuitIO, IOCell, InstanceIO};
+use haloumi_synthesis::{groups::GroupBounds, selector::SelectorSet};
+use std::collections::BTreeMap;
+
+pub(crate) fn rotated_row(
+    row: usize,
+    rotation: Rotation,
+    minimum_domain: usize,
+) -> Result<usize, RegionResolutionError> {
+    row.checked_add_signed(rotation as isize)
+        .filter(|&target| rotation == 0 || target < minimum_domain)
+        .ok_or(RegionResolutionError::UnknownRotation { row, rotation })
+}
 
 /// When resolving a query it is possible that the same cell is in the input and the output set.
 /// This enum configures what kind will be chosen in the case of conflicting.
@@ -30,6 +42,8 @@ pub struct Row<'io, 'fq, F: Field> {
     instance_io: &'io InstanceIO,
     pub(super) fqr: &'fq dyn FixedQueryResolver<F>,
     priority: ResolutionPriority,
+    bounds: Option<GroupBounds<'io>>,
+    layout: Option<(&'io BTreeMap<usize, SelectorSet>, usize)>,
 }
 
 impl<'io, 'fq, F: Field> Row<'io, 'fq, F> {
@@ -45,7 +59,47 @@ impl<'io, 'fq, F: Field> Row<'io, 'fq, F> {
             advice_io,
             instance_io,
             priority: Default::default(),
+            layout: None,
+            bounds: None,
         }
+    }
+
+    pub(crate) fn with_layout(
+        mut self,
+        selectors: &'io BTreeMap<usize, SelectorSet>,
+        minimum_domain: usize,
+    ) -> Self {
+        self.layout = Some((selectors, minimum_domain));
+        self
+    }
+
+    pub(crate) fn for_group(mut self, bounds: GroupBounds<'io>) -> Self {
+        self.bounds = Some(bounds);
+        self
+    }
+
+    fn require_visible(
+        &self,
+        kind: Any,
+        col: usize,
+        row: usize,
+    ) -> Result<(), RegionResolutionError> {
+        let column = Column::new(col, kind);
+        if let Some(bounds) = self.bounds {
+            if !bounds.within_bounds((column, row)) {
+                return Err(RegionResolutionError::Inaccessible {
+                    column,
+                    row,
+                    group: bounds.id(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn at(mut self, row: usize) -> Self {
+        self.row = row;
+        self
     }
 
     /// Changes the priority to inputs.
@@ -60,13 +114,15 @@ impl<'io, 'fq, F: Field> Row<'io, 'fq, F> {
         self
     }
 
-    pub(super) fn resolve_rotation(&self, rot: Rotation) -> Result<usize, RegionResolutionError> {
-        let row: isize = self.row.try_into()?;
-        let rot: isize = rot.try_into()?;
-        if -rot > row {
-            return Err(RegionResolutionError::RowUnderflow);
-        }
-        Ok((row + rot).try_into()?)
+    pub(super) fn resolve_rotation(
+        &self,
+        rotation: Rotation,
+    ) -> Result<usize, RegionResolutionError> {
+        rotated_row(
+            self.row,
+            rotation,
+            self.layout.map_or(usize::MAX, |(_, size)| size),
+        )
     }
 
     fn resolve_as<O: From<usize> + Into<FuncIO>, C: ColumnType>(
@@ -130,36 +186,6 @@ impl<'io, 'fq, F: Field> Row<'io, 'fq, F> {
             io => io,
         }
     }
-
-    /// General method for resolving advice queries.
-    ///
-    /// Takes the query and a callback that returns a fallback value.
-    /// This fallback value is used when the the advice cell was not found in
-    /// the [`CircuitIO`].
-    ///
-    /// The two users of this function, Row and RegionRow, create different kind of
-    /// advice cells. Former creates absolute cells and later creates relative cells.
-    /// The function takes a callback instead of the fallback value directly is because
-    /// the final row is computed here but that data is required for creating the fallback value.
-    /// Additionally, the callers may have more information that is required for creating the kind
-    /// of advice cell is required.
-    ///
-    /// Is pub(super) because is used by [`RegionRow`](super::region_row::RegionRow) as well.
-    pub(super) fn resolve_advice_query_impl(
-        &self,
-        query: &dyn QueryInfo<Kind = Advice>,
-        fallback: impl FnOnce(usize, usize) -> FuncIO,
-    ) -> Result<FuncIO, RegionResolutionError> {
-        let rot = self.resolve_rotation(query.rotation())?;
-        let col = query.column_index();
-        log::debug!("row: {}, rot: {rot}", self.row);
-        let fb = fallback(col, rot);
-        assert!(matches!(fb, FuncIO::Advice(_)));
-        let r = self.resolve(self.advice_io, col, rot, Some(fb))?;
-        // Advice cells go second so we need to step the value by the number of instance cells
-        // that are of the same type (input or output)
-        Ok(self.step_advice_io(r))
-    }
 }
 
 impl<F: Field> QueryResolver<F> for Row<'_, '_, F> {
@@ -167,16 +193,26 @@ impl<F: Field> QueryResolver<F> for Row<'_, '_, F> {
         &self,
         query: &dyn QueryInfo<Kind = Fixed>,
     ) -> Result<ResolvedQuery<F>, ResolutionError> {
-        let row = self.resolve_rotation(query.rotation())?;
-        self.fqr.resolve_query(query, row).map(ResolvedQuery::Lit)
+        let value = match self.resolve_rotation(query.rotation()) {
+            Ok(row) => self.fqr.resolve_query(query, row)?,
+            Err(wrap) => self.fqr.uniform_value(query.column_index()).ok_or(wrap)?,
+        };
+        Ok(ResolvedQuery::Lit(value))
     }
 
     fn resolve_advice_query(
         &self,
         query: &dyn QueryInfo<Kind = Advice>,
     ) -> Result<ResolvedQuery<F>, ResolutionError> {
-        let r = self.resolve_advice_query_impl(query, FuncIO::advice_abs)?;
-        Ok(r.into())
+        let row = self.resolve_rotation(query.rotation())?;
+        let col = query.column_index();
+        self.require_visible(Any::Advice, col, row)?;
+        let cell = match self.bounds.and_then(|b| b.advice_region_base(col, row)) {
+            Some(base) => FuncIO::advice_rel(col, base, row - base),
+            None => FuncIO::advice_abs(col, row),
+        };
+        let slot = self.resolve(self.advice_io, col, row, Some(cell))?;
+        Ok(self.step_advice_io(slot).into())
     }
 
     fn resolve_instance_query(
@@ -185,6 +221,7 @@ impl<F: Field> QueryResolver<F> for Row<'_, '_, F> {
     ) -> Result<ResolvedQuery<F>, ResolutionError> {
         let rot = self.resolve_rotation(query.rotation())?;
         let col = query.column_index();
+        self.require_visible(Any::Instance, col, rot)?;
         let r = self.resolve(self.instance_io, col, rot, None)?;
         Ok(r.into())
     }
@@ -193,9 +230,13 @@ impl<F: Field> QueryResolver<F> for Row<'_, '_, F> {
 impl<F: Field> SelectorResolver for Row<'_, '_, F> {
     fn resolve_selector(
         &self,
-        _selector: &dyn SelectorInfo,
+        selector: &dyn SelectorInfo,
     ) -> Result<ResolvedSelector, ResolutionError> {
-        unreachable!()
+        let enabled = self
+            .layout
+            .and_then(|(selectors, _)| selectors.get(&self.row))
+            .is_some_and(|s| s.contains(selector.id()));
+        Ok(enabled.into())
     }
 }
 

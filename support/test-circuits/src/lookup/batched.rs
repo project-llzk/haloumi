@@ -23,6 +23,7 @@ pub struct Config {
     table: [TableColumn; 2],
     batch: Selector,
     single: Selector,
+    all_assigned: Selector,
 }
 
 impl<F: PrimeField> AutoConfigure<ConstraintSystem<F>, Config> for BatchedLookupCircuit<F> {
@@ -48,7 +49,8 @@ impl<F: PrimeField> AutoConfigure<ConstraintSystem<F>, Config> for BatchedLookup
         cs.batched_lookup("single", Some(single), |v| {
             vec![(vec![v.query_advice(inputs[4], Rotation::cur())], table[0])]
         });
-        cs.batched_lookup("always", None, |v| {
+        let all_assigned = cs.complex_selector();
+        cs.batched_lookup("all assigned rows", Some(all_assigned), |v| {
             vec![(vec![v.query_advice(inputs[5], Rotation::cur())], table[1])]
         });
         Config {
@@ -56,6 +58,7 @@ impl<F: PrimeField> AutoConfigure<ConstraintSystem<F>, Config> for BatchedLookup
             table,
             batch,
             single,
+            all_assigned,
         }
     }
 }
@@ -109,6 +112,7 @@ impl<F: PrimeField> ExtractableFixture<F> for BatchedLookupCircuit<F> {
                 .into_iter()
                 .enumerate()
                 {
+                    cfg.all_assigned.enable(&mut region, row)?;
                     if batch {
                         cfg.batch.enable(&mut region, row)?;
                     }

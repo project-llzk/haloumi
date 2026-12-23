@@ -22,6 +22,7 @@ serde = { workspace = true, optional = true }
 quickcheck = { workspace = true, optional = true }
 
 [dev-dependencies]
+haloumi-mock-halo2 = { path = "../support/mock-halo2" }
 quickcheck.workspace = true
 quickcheck_macros.workspace = true
 serde_json.workspace = true

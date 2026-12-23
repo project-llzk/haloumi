@@ -1,14 +1,10 @@
 //! Types related to the tables read by lookups.
 
 use ff::Field;
-use haloumi_synthesis::{SynthesizedCircuit, lookups::Lookup};
+use haloumi_synthesis::{SynthesizedCircuit, error::Error, lookups::Lookup, regions::TableData};
 use std::{cell::LazyCell, ops::Index, sync::Arc};
 
-use haloumi_core::{
-    expressions::{ExpressionInfo, ExpressionTypes},
-    info_traits::QueryInfo,
-    query::Fixed,
-};
+use haloumi_core::{expressions::ExpressionInfo, info_traits::QueryInfo, query::Fixed};
 
 /// Table generation error.
 #[derive(Debug, thiserror::Error, Clone)]
@@ -110,16 +106,19 @@ pub(crate) enum TableGenError {
     Synthesis(#[from] haloumi_synthesis::error::Error),
 }
 
+type ReadTableRows<F, Q> = fn(&TableData<F>, &[Q]) -> Option<Result<Vec<Vec<F>>, Error>>;
+
 pub(crate) fn tables_for_lookup<F, E>(
     syn: &SynthesizedCircuit<F, E>,
     l: &Lookup<E>,
+    read_rows: ReadTableRows<F, E::FixedQuery>,
 ) -> LazyLookupTableGenerator<F, impl FnOnce() -> LookupTableBox<F>>
 where
     F: Field,
     E: ExpressionInfo,
 {
     LazyLookupTableGenerator::new(move || {
-        tables_for_lookup_impl(syn, l)
+        tables_for_lookup_impl(syn, l, read_rows)
             .map(|table| table.into_boxed_slice())
             .map_err(|e| TableError(Arc::new(e)))
     })
@@ -128,6 +127,7 @@ where
 pub(crate) fn tables_for_lookup_impl<F, E>(
     syn: &SynthesizedCircuit<F, E>,
     l: &Lookup<E>,
+    read_rows: ReadTableRows<F, E::FixedQuery>,
 ) -> Result<Vec<LookupTableRow<F>>, TableGenError>
 where
     E: ExpressionInfo,
@@ -147,26 +147,15 @@ where
             .collect()
     }
 
-    fn find_table<F, E>(
-        syn: &SynthesizedCircuit<F, E>,
-        q: &[E::FixedQuery],
-    ) -> Result<Vec<Vec<F>>, TableGenError>
-    where
-        E: ExpressionTypes,
-        F: Field,
-    {
-        Ok(syn
-            .tables()
-            .iter()
-            .find_map(|table| table.get_rows(q))
-            .ok_or_else(|| TableGenError::NotFound)??)
-    }
-
     let q = l.table_queries()?;
     // For each table region look if they have the columns we are looking for and
     // collect all the fixed values
     let columns = q.iter().map(|q| q.column_index()).collect::<Vec<_>>();
-    let table = find_table(syn, &q)?;
+    let table = syn
+        .tables()
+        .iter()
+        .find_map(|table| read_rows(table, &q))
+        .ok_or(TableGenError::NotFound)??;
     if q.len() != table.len() {
         return Err(TableGenError::InconsistentLookup {
             lookup: q.len(),

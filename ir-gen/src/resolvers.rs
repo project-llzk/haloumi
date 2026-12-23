@@ -141,6 +141,8 @@ impl<F: Field> From<FuncIO> for ResolvedQuery<F> {
 
 /// Resolver trait that only supports fixed cell queries.
 pub trait FixedQueryResolver<F: Field> {
+    /// Value of a fixed column when it is independent of the row.
+    fn uniform_value(&self, column: usize) -> Option<F>;
     /// Resolved the fixed query and returns its assigned value during synthesis.
     fn resolve_query(
         &self,
@@ -150,6 +152,9 @@ pub trait FixedQueryResolver<F: Field> {
 }
 
 impl<F: Field> FixedQueryResolver<F> for FixedData<F> {
+    fn uniform_value(&self, column: usize) -> Option<F> {
+        FixedData::uniform_value(self, column)
+    }
     fn resolve_query(
         &self,
         query: &dyn QueryInfo<Kind = Fixed>,
